@@ -363,16 +363,16 @@ msgid "notify.new_messages"
 msgstr "{0} novas mensagens ({1})"
 
 msgid "notify.new_message"
-msgstr "New message"
+msgstr "Nova mensagem"
 
 msgid "notify.reply"
-msgstr "Reply"
+msgstr "Responder"
 
 msgid "notify.open"
 msgstr "Abrir"
 
 msgid "notify.play"
-msgstr "Play"
+msgstr "Reproduzir"
 
 msgid "notify.from_one"
 msgstr "{0} novas mensagens de {1}"
@@ -564,6 +564,9 @@ msgstr "Conversas"
 msgid "chat.search.chats_heading"
 msgstr "Conversas"
 
+msgid "chat.search.no_chats"
+msgstr "Nenhuma conversa encontrada"
+
 msgid "chat.search.messages_heading"
 msgstr "Mensagens"
 
@@ -595,6 +598,9 @@ msgstr "Emoji"
 
 msgid "chat.picker.tab_favorites"
 msgstr "Favoritas"
+
+msgid "chat.picker.tab_gif"
+msgstr "GIF"
 
 msgid "chat.picker.search_gifs"
 msgstr "Buscar GIFs"
@@ -800,6 +806,18 @@ msgstr "Nenhum destinatário encontrado"
 msgid "settings.title"
 msgstr "Configurações"
 
+msgid "settings.general.title"
+msgstr "Geral"
+
+msgid "settings.notifications.title"
+msgstr "Notificações"
+
+msgid "settings.updates.title"
+msgstr "Atualizações"
+
+msgid "settings.translation.title"
+msgstr "Tradução"
+
 msgid "settings.appearance.title"
 msgstr "Aparência"
 
@@ -811,6 +829,9 @@ msgstr "Escuro"
 
 msgid "settings.appearance.theme_light"
 msgstr "Claro"
+
+msgid "settings.appearance.theme_system"
+msgstr "Sistema"
 
 
 msgid "settings.appearance.style"
@@ -955,6 +976,21 @@ msgstr "Sair do WhatsApp"
 msgid "settings.account.logout_action"
 msgstr "Sair"
 
+msgid "settings.account.remove"
+msgstr "Remover"
+
+msgid "settings.changelog.loading"
+msgstr "Carregando novidades…"
+
+msgid "settings.changelog.more"
+msgstr "Carregar mais"
+
+msgid "settings.updates.check"
+msgstr "Verificar atualizações"
+
+msgid "settings.updates.current"
+msgstr "Versão {0} instalada"
+
 msgid "pdf.engine.open_external"
 msgstr "Abrir com outro app"
 
@@ -978,6 +1014,9 @@ msgstr "Seus grupos"
 
 msgid "navigation.settings"
 msgstr "Configurações"
+
+msgid "navigation.unavailable"
+msgstr "Ainda não disponível"
 
 msgid "image.edit.crop"
 msgstr "Cortar"
@@ -1329,6 +1368,27 @@ msgstr "Sábado"
 msgid "day.sunday"
 msgstr "Domingo"
 
+msgid "day.short.monday"
+msgstr "Seg"
+
+msgid "day.short.tuesday"
+msgstr "Ter"
+
+msgid "day.short.wednesday"
+msgstr "Qua"
+
+msgid "day.short.thursday"
+msgstr "Qui"
+
+msgid "day.short.friday"
+msgstr "Sex"
+
+msgid "day.short.saturday"
+msgstr "Sáb"
+
+msgid "day.short.sunday"
+msgstr "Dom"
+
 msgid "preview.draft"
 msgstr "Rascunho:"
 
@@ -1538,7 +1598,7 @@ msgid "settings.category.notifications.description"
 msgstr "Mensagens e chamadas"
 
 msgid "settings.category.notifications.title"
-msgstr "Notifications"
+msgstr "Notificações"
 
 msgid "settings.category.privacy.description"
 msgstr "Leitura, visibilidade e dados"
@@ -2180,6 +2240,15 @@ msgstr "Cor dos desenhos"
 msgid "settings.wallpaper.hex"
 msgstr "Cor em hexadecimal"
 
+msgid "settings.wallpaper.foreground"
+msgstr "Cor do texto"
+
+msgid "settings.wallpaper.hex_apply"
+msgstr "Aplicar"
+
+msgid "settings.wallpaper.hex_placeholder"
+msgstr "#RRGGBB"
+
 msgid "settings.wallpaper.intensity"
 msgstr "Intensidade"
 
@@ -2243,6 +2312,15 @@ msgstr "Cancelar"
 msgid "accessibility.cancel_reply"
 msgstr "Cancelar resposta"
 
+msgid "accessibility.cancel_edit"
+msgstr "Cancelar edição"
+
+msgid "accessibility.remove_attachment"
+msgstr "Remover anexo"
+
+msgid "chat.composer.editing"
+msgstr "Editando mensagem"
+
 msgid "accessibility.cancel_selection"
 msgstr "Cancelar seleção"
 
@@ -2257,6 +2335,12 @@ msgstr "Descartar gravação"
 
 msgid "accessibility.emoji"
 msgstr "Emoji"
+
+msgid "accessibility.gif"
+msgstr "GIF"
+
+msgid "accessibility.sticker"
+msgstr "Figurinha"
 
 msgid "accessibility.message_options"
 msgstr "Opções da mensagem"

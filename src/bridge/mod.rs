@@ -511,10 +511,18 @@ mod idle_event_tests {
     }
 
     // Delivers from a foreign thread, exactly like Pump::handle_event.
-    fn deliver(batch: MessageBatch) {
-        std::thread::spawn(move || wa_apply_at(0, move |b| b.on_messages(&batch)))
-            .join()
-            .expect("wa thread");
+    fn deliver(batch: MessageBatch) -> Arc<std::sync::atomic::AtomicBool> {
+        let delivered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let acknowledged = delivered.clone();
+        std::thread::spawn(move || {
+            wa_apply_at(0, move |b| {
+                b.on_messages(&batch);
+                acknowledged.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        })
+        .join()
+        .expect("wa thread");
+        delivered
     }
 
     fn snapshot(group: &str) -> Snapshot {
@@ -567,6 +575,30 @@ mod idle_event_tests {
         Ok(())
     }
 
+    fn await_message(
+        group: &'static str,
+        text: &'static str,
+        delivered: Arc<std::sync::atomic::AtomicBool>,
+        deadline: std::time::Instant,
+        done: Box<dyn FnOnce(Result<(), String>)>,
+    ) {
+        slint::Timer::single_shot(Duration::from_millis(20), move || {
+            let acknowledged = delivered.load(std::sync::atomic::Ordering::SeqCst);
+            let mut refresh_pending = true;
+            apply_now(|b| refresh_pending = b.refresh_queued);
+            if acknowledged && !refresh_pending {
+                done(check(&snapshot(group), group, text));
+            } else if std::time::Instant::now() >= deadline {
+                done(Err(format!(
+                    "message deadline reached: acknowledged={acknowledged}, snapshot={:?}",
+                    snapshot(group)
+                )));
+            } else {
+                await_message(group, text, delivered, deadline, done);
+            }
+        });
+    }
+
     #[test]
     fn group_message_updates_chat_list_without_navigation_idle_and_active() {
         let path =
@@ -585,27 +617,36 @@ mod idle_event_tests {
                 b.ui.set_message_sound(false);
                 b.set_window_idle(true);
             });
-            slint::Timer::single_shot(Duration::from_millis(100), || {
-                deliver(group_batch(IDLE_GROUP, "RED-BUG006-IDLE", "red-idle-text"));
-            });
-            slint::Timer::single_shot(Duration::from_millis(600), || {
-                apply_now(|b| b.set_window_idle(false));
-                deliver(group_batch(
-                    ACTIVE_GROUP,
-                    "RED-BUG006-ACTIVE",
-                    "red-active-text",
-                ));
-            });
-            slint::Timer::single_shot(Duration::from_millis(1300), move || {
-                let idle = check(&snapshot(IDLE_GROUP), IDLE_GROUP, "red-idle-text");
-                let active = check(&snapshot(ACTIVE_GROUP), ACTIVE_GROUP, "red-active-text");
-                drop(ui);
-                done(if idle.is_ok() && active.is_ok() {
-                    Ok(())
-                } else {
-                    Err(format!("idle: {idle:?}; active: {active:?}"))
-                });
-            });
+            let delivered = deliver(group_batch(IDLE_GROUP, "RED-BUG006-IDLE", "red-idle-text"));
+            await_message(
+                IDLE_GROUP,
+                "red-idle-text",
+                delivered,
+                std::time::Instant::now() + Duration::from_millis(1300),
+                Box::new(move |idle| {
+                    if let Err(error) = idle {
+                        drop(ui);
+                        done(Err(format!("idle: {error}")));
+                        return;
+                    }
+                    apply_now(|b| b.set_window_idle(false));
+                    let delivered = deliver(group_batch(
+                        ACTIVE_GROUP,
+                        "RED-BUG006-ACTIVE",
+                        "red-active-text",
+                    ));
+                    await_message(
+                        ACTIVE_GROUP,
+                        "red-active-text",
+                        delivered,
+                        std::time::Instant::now() + Duration::from_millis(1300),
+                        Box::new(move |active| {
+                            drop(ui);
+                            done(active.map_err(|error| format!("active: {error}")));
+                        }),
+                    );
+                }),
+            );
         });
         let _ = std::fs::remove_file(&path);
     }

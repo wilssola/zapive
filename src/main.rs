@@ -1,5 +1,6 @@
 // No console window on Windows release builds; debug keeps the logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 slint::include_modules!();
 
@@ -11,6 +12,9 @@ mod camera;
 mod demo;
 mod emoji;
 mod fonts;
+mod frontend;
+#[cfg(feature = "gpui")]
+mod gpui_ui;
 mod gfx;
 mod i18n;
 mod jobs;
@@ -42,7 +46,79 @@ use tokio::runtime::Runtime;
 
 pub(crate) static RT: OnceLock<Runtime> = OnceLock::new();
 
+// Live GPUI gate. Stays closed until the live source is wired and verified:
+// `--gpui` without `--demo` must never reach real data. To open it, all of:
+//   1. frontend::live_runtime::build_source exists and is the only place that
+//      opens the vault and starts WaService (once);
+//   2. gpui_ui::run(Live) calls it and does not repeat init;
+//   3. cargo check/test with `--features gpui,demo` is green.
+// Then set this to true.
+#[cfg(feature = "gpui")]
+const GPUI_LIVE_GATE_OPEN: bool = false;
+
+// Process-level init for the live path happens here, once. The live source
+// (frontend::live_runtime) and gpui_ui must not repeat ensure_dirs, logging,
+// the single-instance claim or the RT build, and the vault/WaService are
+// opened exactly once, by the live source constructor, never by main.
+#[cfg(feature = "gpui")]
+static GPUI_LIVE_INIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "gpui")]
+fn run_gpui_live() -> i32 {
+    if !GPUI_LIVE_GATE_OPEN {
+        eprintln!(
+            "the GPUI frontend on real data is blocked until the live gate is verified;              run `--gpui --demo` for the demo, or the default Slint build for real data"
+        );
+        return 2;
+    }
+    if GPUI_LIVE_INIT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("[gpui] live frontend already initialised");
+        return 2;
+    }
+    paths::ensure_dirs();
+    media::clean_notification_thumbnails();
+    logging::install();
+    update::sweep();
+    let Some(_instance_guard) = single::claim_single_instance() else {
+        return 0;
+    };
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .expect("failed to build the tokio runtime")
+    });
+    gpui_ui::run(frontend::DataSource::Live)
+}
+
 fn main() {
+    let gpui_requested = std::env::args().any(|arg| arg == "--gpui");
+    if gpui_requested {
+        #[cfg(feature = "gpui")]
+        {
+            let demo_flag = std::env::args().any(|arg| arg == "--demo");
+            if !demo_flag && std::env::args().any(|arg| arg.starts_with("--demo-")) {
+                eprintln!("--demo-* options need --gpui --demo; they never select real data");
+                std::process::exit(2);
+            }
+            if demo_flag {
+                #[cfg(feature = "demo")]
+                std::process::exit(demo::run_gpui());
+                #[cfg(not(feature = "demo"))]
+                {
+                    eprintln!("GPUI demo requires --features demo,gpui");
+                    std::process::exit(2);
+                }
+            }
+            std::process::exit(run_gpui_live());
+        }
+        #[cfg(not(feature = "gpui"))]
+        {
+            eprintln!("this build has no GPUI frontend; rebuild with `--features gpui`");
+            std::process::exit(2);
+        }
+    }
     // Demo mode comes first: it redirects the data directories before any
     // code can open the real vault or cache.
     #[cfg(feature = "demo")]

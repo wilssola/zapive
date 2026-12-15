@@ -190,6 +190,19 @@ fn isolate() -> PathBuf {
     root
 }
 
+#[cfg(feature = "gpui")]
+pub(crate) fn run_gpui() -> i32 {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("[demo] GPUI demo already started");
+        return 2;
+    }
+    let root = isolate();
+    let code = crate::gpui_ui::run(crate::frontend::DataSource::Demo);
+    let _ = std::fs::remove_dir_all(&root);
+    code
+}
+
 pub fn run() -> i32 {
     let options = match parse() {
         Ok(options) => options,
