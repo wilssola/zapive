@@ -113,29 +113,36 @@ pub fn blurred(source: &Image) -> Image {
     })
 }
 
-// The same for a picture shown round. Only the square that fits inside the
-// circle is sampled: light corners, which are never seen sharp, would
-// otherwise bleed into the rim as bright patches.
+// The same for a picture shown round. The corners are never seen sharp, so
+// light ones would bleed into the rim as bright patches: each is filled with
+// the colour at the edge of the circle in its direction. The picture keeps its
+// framing, so the blur does not look zoomed in.
 pub fn blurred_face(source: &Image) -> Image {
     let Some(pixels) = source.to_rgba8() else {
         return Image::default();
     };
     let (w, h) = (pixels.width(), pixels.height());
-    let side = (w.min(h) as f32 * std::f32::consts::FRAC_1_SQRT_2) as u32;
-    if side == 0 {
+    if w == 0 || h == 0 {
         return blurred(source);
     }
-    let (left, top) = ((w - side) / 2, (h - side) / 2);
-    let mut inner = SharedPixelBuffer::<Rgba8Pixel>::new(side, side);
-    for (y, row) in inner
-        .make_mut_slice()
-        .chunks_exact_mut(side as usize)
-        .enumerate()
-    {
-        let start = (top as usize + y) * w as usize + left as usize;
-        row.copy_from_slice(&pixels.as_slice()[start..start + side as usize]);
+    let (cx, cy) = ((w as f32 - 1.0) / 2.0, (h as f32 - 1.0) / 2.0);
+    // Just inside the edge, clear of the antialiased pixels.
+    let radius = cx.min(cy) * 0.96;
+    let mut round = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+    for (i, px) in round.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % w as usize) as f32, (i / w as usize) as f32);
+        let (dx, dy) = (x - cx, y - cy);
+        let distance = (dx * dx + dy * dy).sqrt();
+        let pull = if distance > radius {
+            radius / distance
+        } else {
+            1.0
+        };
+        let from_x = (cx + dx * pull).round() as usize;
+        let from_y = (cy + dy * pull).round() as usize;
+        *px = pixels.as_slice()[from_y * w as usize + from_x];
     }
-    blurred(&Image::from_rgba8(inner))
+    blurred(&Image::from_rgba8(round))
 }
 
 pub fn fingerprint(w: u32, h: u32, bytes: &[u8]) -> u64 {
@@ -227,6 +234,27 @@ mod tests {
         }
         let soft = blurred_face(&Image::from_rgba8(buffer)).to_rgba8().unwrap();
         assert!(soft.as_slice().iter().all(|px| px.g < 20 && px.b < 20));
+    }
+
+    #[test]
+    fn a_round_picture_is_blurred_without_zooming() {
+        // Red in the middle, blue from three quarters of the radius outwards.
+        let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(96, 96);
+        for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
+            let (x, y) = ((i % 96) as f32 - 47.5, (i / 96) as f32 - 47.5);
+            let outer = x * x + y * y > 36.0 * 36.0;
+            *px = Rgba8Pixel {
+                r: if outer { 0 } else { 255 },
+                g: 0,
+                b: if outer { 255 } else { 0 },
+                a: 255,
+            };
+        }
+        let soft = blurred_face(&Image::from_rgba8(buffer)).to_rgba8().unwrap();
+        // The ring is still there, at the rim.
+        let width = soft.width() as usize;
+        let edge = soft.as_slice()[width / 2 * width + 1];
+        assert!(edge.b > edge.r, "{} {}", edge.r, edge.b);
     }
 
     #[test]
