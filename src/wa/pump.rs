@@ -56,7 +56,7 @@ impl EventHandler for Pump {
                 ui_apply(|b| b.on_link_rejected("pairing.multidevice_required"));
             }
             Event::PairingCodeError(e) => {
-                eprintln!("[wa] pair code request failed: {}", e.error);
+                log::warn!("[wa] pair code request failed: {}", e.error);
                 let key = pairing_code_error_key(e.rejection);
                 ui_apply(move |b| b.on_pairing_failed_with(key));
             }
@@ -64,7 +64,7 @@ impl EventHandler for Pump {
                 ui_apply(|b| b.on_status(&t("pairing.qr_expired")));
             }
             Event::ClientOutdated(_) => {
-                eprintln!("[wa] client outdated, rejected by server");
+                log::warn!("[wa] client outdated, rejected by server");
                 ui_apply(|b| b.on_status(&t("pairing.outdated")));
             }
             Event::Connected(_) => {
@@ -227,7 +227,7 @@ impl EventHandler for Pump {
                         return;
                     };
                     let Some(hs) = lazy.get() else {
-                        eprintln!("[history] chunk failed to decode");
+                        log::warn!("[history] chunk failed to decode");
                         return;
                     };
                     let on_demand = lazy.peer_data_request_session_id().is_some()
