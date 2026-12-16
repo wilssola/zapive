@@ -2106,7 +2106,7 @@ export component AppWindow inherits Window {
                                             Rectangle {
                                                 width: min(420px, preview-tooltip.preferred-width + 24px);
                                                 height: preview-tooltip.preferred-height + 16px;
-                                                background: Theme.header;
+                                                background: Theme.tip-bg;
                                                 border-color: Theme.border;
                                                 border-width: 1px;
                                                 border-radius: 6px;
@@ -3616,6 +3616,16 @@ export component AppWindow inherits Window {
                                         property <bool> at-end;
                                         property <length> line-h: mention-line.preferred-height;
                                         property <bool> one-line: abs((self.ey - self.sy) / 1px) < 2;
+                                        // Only the name is bold: the words before
+                                        // it are placed with the regular face, and
+                                        // the bold one says how much wider the
+                                        // name itself is drawn.
+                                        property <length> bsx;
+                                        property <length> bsy;
+                                        property <length> bex;
+                                        property <length> bey;
+                                        property <length> widen: self.one-line && abs((self.bey - self.bsy) / 1px) < 2
+                                            ? (self.bex - self.bsx) - (self.ex - self.sx) : 0px;
                                         property <string> source: msg.plain;
                                         property <int> start: span.start;
                                         property <int> end: span.end;
@@ -3623,8 +3633,10 @@ export component AppWindow inherits Window {
                                             if (span.mention) {
                                                 self.at-end = false;
                                                 mention-probe.set-selection-offsets(self.start, self.start);
+                                                bold-probe.set-selection-offsets(self.start, self.start);
                                                 self.at-end = true;
                                                 mention-probe.set-selection-offsets(self.end, self.end);
+                                                bold-probe.set-selection-offsets(self.end, self.end);
                                             }
                                         }
                                         init => { self.measure(); }
@@ -3649,7 +3661,6 @@ export component AppWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             font-size: 14px;
-                                            font-weight: 700;
                                             single-line: false;
                                             wrap: word-wrap;
                                             visible: false;
@@ -3665,10 +3676,31 @@ export component AppWindow inherits Window {
                                                 }
                                             }
                                         }
+                                        bold-probe := TextInput {
+                                            text: msg.plain;
+                                            width: parent.width;
+                                            height: parent.height;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            single-line: false;
+                                            wrap: word-wrap;
+                                            visible: false;
+                                            enabled: false;
+                                            read-only: true;
+                                            cursor-position-changed(pos) => {
+                                                if (parent.at-end) {
+                                                    parent.bex = pos.x;
+                                                    parent.bey = pos.y;
+                                                } else {
+                                                    parent.bsx = pos.x;
+                                                    parent.bsy = pos.y;
+                                                }
+                                            }
+                                        }
                                         Rectangle {
                                             x: parent.sx;
                                             y: parent.sy - 1px;
-                                            width: max(0px, (parent.one-line ? parent.ex : parent.width) - parent.sx);
+                                            width: max(0px, (parent.one-line ? parent.ex + parent.widen : parent.width) - parent.sx);
                                             height: parent.line-h + 2px;
                                             border-radius: 7px;
                                             background: #4cbb7b40;
