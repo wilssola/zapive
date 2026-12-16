@@ -366,13 +366,13 @@ msgid "notify.new_message"
 msgstr "New message"
 
 msgid "notify.reply"
-msgstr "notify.reply"
+msgstr "Reply"
 
 msgid "notify.open"
 msgstr "Open"
 
 msgid "notify.play"
-msgstr "notify.play"
+msgstr "Play"
 
 msgid "notify.from_one"
 msgstr "{0} new messages from {1}"
@@ -564,6 +564,9 @@ msgstr "Chats"
 msgid "chat.search.chats_heading"
 msgstr "Chats"
 
+msgid "chat.search.no_chats"
+msgstr "No chats found"
+
 msgid "chat.search.messages_heading"
 msgstr "Messages"
 
@@ -595,6 +598,9 @@ msgstr "Emoji"
 
 msgid "chat.picker.tab_favorites"
 msgstr "Favorites"
+
+msgid "chat.picker.tab_gif"
+msgstr "GIF"
 
 msgid "chat.picker.search_gifs"
 msgstr "Search GIFs"
@@ -800,6 +806,18 @@ msgstr "No recipients found"
 msgid "settings.title"
 msgstr "Settings"
 
+msgid "settings.general.title"
+msgstr "General"
+
+msgid "settings.notifications.title"
+msgstr "Notifications"
+
+msgid "settings.updates.title"
+msgstr "Updates"
+
+msgid "settings.translation.title"
+msgstr "Translation"
+
 msgid "settings.appearance.title"
 msgstr "Appearance"
 
@@ -811,6 +829,9 @@ msgstr "Dark"
 
 msgid "settings.appearance.theme_light"
 msgstr "Light"
+
+msgid "settings.appearance.theme_system"
+msgstr "System"
 
 
 msgid "settings.appearance.style"
@@ -955,6 +976,21 @@ msgstr "Log out of WhatsApp"
 msgid "settings.account.logout_action"
 msgstr "Log out"
 
+msgid "settings.account.remove"
+msgstr "Remove"
+
+msgid "settings.changelog.loading"
+msgstr "Loading changelog…"
+
+msgid "settings.changelog.more"
+msgstr "Load more"
+
+msgid "settings.updates.check"
+msgstr "Check for updates"
+
+msgid "settings.updates.current"
+msgstr "Version {0} is installed"
+
 msgid "pdf.engine.open_external"
 msgstr "Open with another app"
 
@@ -978,6 +1014,9 @@ msgstr "Your groups"
 
 msgid "navigation.settings"
 msgstr "Settings"
+
+msgid "navigation.unavailable"
+msgstr "Not available yet"
 
 msgid "image.edit.crop"
 msgstr "Crop"
@@ -1328,6 +1367,27 @@ msgstr "Saturday"
 
 msgid "day.sunday"
 msgstr "Sunday"
+
+msgid "day.short.monday"
+msgstr "Mon"
+
+msgid "day.short.tuesday"
+msgstr "Tue"
+
+msgid "day.short.wednesday"
+msgstr "Wed"
+
+msgid "day.short.thursday"
+msgstr "Thu"
+
+msgid "day.short.friday"
+msgstr "Fri"
+
+msgid "day.short.saturday"
+msgstr "Sat"
+
+msgid "day.short.sunday"
+msgstr "Sun"
 
 msgid "preview.draft"
 msgstr "Draft:"
@@ -2178,6 +2238,15 @@ msgstr "Doodle colour"
 msgid "settings.wallpaper.hex"
 msgstr "Hex colour"
 
+msgid "settings.wallpaper.foreground"
+msgstr "Text colour"
+
+msgid "settings.wallpaper.hex_apply"
+msgstr "Apply"
+
+msgid "settings.wallpaper.hex_placeholder"
+msgstr "#RRGGBB"
+
 msgid "settings.wallpaper.intensity"
 msgstr "Intensity"
 
@@ -2241,6 +2310,15 @@ msgstr "Cancel"
 msgid "accessibility.cancel_reply"
 msgstr "Cancel reply"
 
+msgid "accessibility.cancel_edit"
+msgstr "Cancel edit"
+
+msgid "accessibility.remove_attachment"
+msgstr "Remove attachment"
+
+msgid "chat.composer.editing"
+msgstr "Editing message"
+
 msgid "accessibility.cancel_selection"
 msgstr "Cancel selection"
 
@@ -2255,6 +2333,12 @@ msgstr "Discard recording"
 
 msgid "accessibility.emoji"
 msgstr "Emoji"
+
+msgid "accessibility.gif"
+msgstr "GIF"
+
+msgid "accessibility.sticker"
+msgstr "Sticker"
 
 msgid "accessibility.message_options"
 msgstr "Message options"
