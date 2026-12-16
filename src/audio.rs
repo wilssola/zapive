@@ -43,8 +43,9 @@ fn decode_any(path: &Path) -> Option<(Vec<f32>, u32)> {
 // crate that already reads their picture takes it: hand its AAC samples to
 // Symphonia's decoder.
 fn decode_mp4_aac(path: &Path) -> Option<(Vec<f32>, u32)> {
-    use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters};
-    use symphonia::core::formats::Packet;
+    use symphonia::core::codecs::audio::{AudioCodecParameters, well_known::CODEC_ID_AAC};
+    use symphonia::core::packet::Packet;
+    use symphonia::core::units::{Duration, Timestamp};
     let file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     let mut reader = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).ok()?;
@@ -59,21 +60,25 @@ fn decode_mp4_aac(path: &Path) -> Option<(Vec<f32>, u32)> {
     let config = ((track.audio_profile().ok()? as u16) << 11)
         | ((freq as u16) << 7)
         | ((track.channel_config().ok()? as u16) << 3);
-    let mut params = CodecParameters::new();
+    let mut params = AudioCodecParameters::new();
     params
-        .for_codec(CODEC_TYPE_AAC)
+        .for_codec(CODEC_ID_AAC)
         .with_sample_rate(rate)
         .with_extra_data(Box::new(config.to_be_bytes()));
     let mut decoder = symphonia::default::get_codecs()
-        .make(&params, &Default::default())
+        .make_audio_decoder(&params, &Default::default())
         .ok()?;
     let mut mono = Vec::new();
     for n in 1..=count {
         let Ok(Some(sample)) = reader.read_sample(id, n) else {
             break;
         };
-        let packet =
-            Packet::new_from_slice(0, sample.start_time, sample.duration.into(), &sample.bytes);
+        let packet = Packet::new(
+            0,
+            Timestamp::new(i64::try_from(sample.start_time).unwrap_or(i64::MAX)),
+            Duration::new(sample.duration.into()),
+            sample.bytes.to_vec(),
+        );
         let Ok(decoded) = decoder.decode(&packet) else {
             continue;
         };
@@ -82,12 +87,11 @@ fn decode_mp4_aac(path: &Path) -> Option<(Vec<f32>, u32)> {
     (!mono.is_empty()).then_some((mono, rate))
 }
 
-fn push_mono(mono: &mut Vec<f32>, decoded: symphonia::core::audio::AudioBufferRef<'_>) {
-    let spec = *decoded.spec();
-    let mut buf = symphonia::core::audio::SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-    buf.copy_interleaved_ref(decoded);
-    let ch = spec.channels.count().max(1);
-    for frame in buf.samples().chunks(ch) {
+fn push_mono(mono: &mut Vec<f32>, decoded: symphonia::core::audio::GenericAudioBufferRef<'_>) {
+    let ch = decoded.spec().channels().count().max(1);
+    let mut samples: Vec<f32> = Vec::new();
+    decoded.copy_to_vec_interleaved(&mut samples);
+    for frame in samples.chunks(ch) {
         mono.push(frame.iter().sum::<f32>() / ch as f32);
     }
 }
@@ -135,53 +139,50 @@ fn decode_opus_ogg(path: &Path) -> Option<(Vec<f32>, u32)> {
     }
 }
 
-pub fn probe_duration(path: &Path) -> Option<u32> {
-    use symphonia::core::{io::MediaSourceStream, probe::Hint};
+// The container behind a file, told apart by content with the extension as a
+// hint.
+fn open_format(path: &Path) -> Option<Box<dyn symphonia::core::formats::FormatReader>> {
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::io::MediaSourceStream;
     let file = std::fs::File::open(path).ok()?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
-        .format(&hint, stream, &Default::default(), &Default::default())
-        .ok()?;
-    let params = &probed.format.default_track()?.codec_params;
-    let frames = params.n_frames?;
-    let time = params.time_base?.calc_time(frames);
-    Some(
-        (time.seconds as f64 + time.frac)
-            .round()
-            .clamp(0.0, u32::MAX as f64) as u32,
-    )
+    symphonia::default::get_probe()
+        .probe(&hint, stream, Default::default(), Default::default())
+        .ok()
+}
+
+pub fn probe_duration(path: &Path) -> Option<u32> {
+    use symphonia::core::formats::TrackType;
+    use symphonia::core::units::Timestamp;
+    let format = open_format(path)?;
+    let track = format.default_track(TrackType::Audio)?;
+    let ticks = track.duration.map(|d| d.get()).or(track.num_frames)?;
+    let time = track
+        .time_base?
+        .calc_time(Timestamp::new(i64::try_from(ticks).ok()?))?;
+    Some(time.as_secs_f64().round().clamp(0.0, u32::MAX as f64) as u32)
 }
 
 fn decode_symphonia(path: &Path) -> Option<(Vec<f32>, u32)> {
-    use symphonia::core::codecs::CODEC_TYPE_NULL;
-    use symphonia::core::io::MediaSourceStream;
-    use symphonia::core::probe::Hint;
-    let file = std::fs::File::open(path).ok()?;
-    let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-    let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &Default::default(), &Default::default())
-        .ok()?;
-    let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL && t.codec_params.sample_rate.is_some())?
-        .clone();
+    use symphonia::core::codecs::CodecParameters;
+    let mut format = open_format(path)?;
+    let (id, params) = format.tracks().iter().find_map(|t| match &t.codec_params {
+        Some(CodecParameters::Audio(audio)) if audio.sample_rate.is_some() => {
+            Some((t.id, audio.clone()))
+        }
+        _ => None,
+    })?;
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &Default::default())
+        .make_audio_decoder(&params, &Default::default())
         .ok()?;
-    let rate = track.codec_params.sample_rate?;
+    let rate = params.sample_rate?;
     let mut mono = Vec::new();
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != track.id {
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != id {
             continue;
         }
         let Ok(decoded) = decoder.decode(&packet) else {
@@ -888,6 +889,48 @@ mod level_tests {
         assert!((view[0] - 0.3).abs() < 1e-6);
         assert!((view[1] - 0.9).abs() < 1e-6);
         assert_eq!(meter().overview(3), vec![0.0; 3]);
+    }
+}
+
+#[cfg(test)]
+mod container_tests {
+    // Two seconds of a stereo tone at 8 kHz, as a WAV file.
+    fn tone() -> Vec<u8> {
+        let frames = 16_000u32;
+        let data = frames * 4;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        for field in [1u16, 2] {
+            wav.extend(field.to_le_bytes());
+        }
+        wav.extend(8_000u32.to_le_bytes());
+        wav.extend(32_000u32.to_le_bytes());
+        for field in [4u16, 16] {
+            wav.extend(field.to_le_bytes());
+        }
+        wav.extend(b"data");
+        wav.extend(data.to_le_bytes());
+        for i in 0..frames {
+            let sample = if i / 10 % 2 == 0 { 8_000i16 } else { -8_000 };
+            wav.extend(sample.to_le_bytes());
+            wav.extend(sample.to_le_bytes());
+        }
+        wav
+    }
+
+    #[test]
+    fn a_wav_is_measured_and_decoded_to_mono() {
+        let path = std::env::temp_dir().join(format!("zapive-tone-{}.wav", std::process::id()));
+        std::fs::write(&path, tone()).unwrap();
+        let seconds = super::probe_duration(&path);
+        let decoded = super::decode_any(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(seconds, Some(2));
+        let (mono, rate) = decoded.expect("wav decodes");
+        assert_eq!((mono.len(), rate), (16_000, 8_000));
+        assert!(mono.iter().all(|s| (s.abs() - 0.244).abs() < 0.01));
     }
 }
 
