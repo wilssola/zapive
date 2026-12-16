@@ -160,8 +160,11 @@ pub(super) async fn executor(
                             ui_apply(move |b| b.on_pairing_code(&pretty));
                         }
                         Err(e) => {
-                            eprintln!("[wa] pair code request failed: {e}");
-                            ui_apply(|b| b.on_pairing_failed());
+                            log::warn!("[wa] pair code request failed: {e}");
+                            // The event of the same failure already showed
+                            // this reason; a generic one must not replace it.
+                            let key = super::pump::pairing_code_error_key(e.rejection());
+                            ui_apply(move |b| b.on_pairing_failed_with(key));
                         }
                     }
                 });

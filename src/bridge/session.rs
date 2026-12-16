@@ -237,10 +237,6 @@ impl Bridge {
         self.ui.set_status_text(t("status.pairing_hint").into());
     }
 
-    pub fn on_pairing_failed(&mut self) {
-        self.on_pairing_failed_with("pairing.failed");
-    }
-
     // Shows why linking failed, on the login screen. `key` is a message id.
     pub fn on_pairing_failed_with(&mut self, key: &str) {
         self.finish_loading();
