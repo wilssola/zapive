@@ -2,8 +2,8 @@ import { Theme } from "theme.slint";
 
 // Chat background: a colour plus the doodle tile on top, recoloured. The tile
 // is white line-art on transparent, so `colorize` gives the exact ink colour.
-// Slint ignores image-fit when tiling and draws at 1 source pixel per logical
-// pixel, hence the 512px tile.
+// Tiles are laid out one by one: an image with `repeat` tiling draws nothing
+// with the Slint revision in use.
 export component Wallpaper inherits Rectangle {
     in property <color> bg: Theme.wallpaper-bg;
     in property <color> fg: Theme.wallpaper-fg;
@@ -14,17 +14,20 @@ export component Wallpaper inherits Rectangle {
     property <int> rows: Math.ceil(root.height / root.tile);
     background: root.bg;
     clip: true;
-    if root.safe-scale == 1.0: Image {
-        x: 0px;
-        y: 0px;
+    property <bool> pictured: Theme.wp-image.width > 0;
+    if root.pictured: Image {
         width: parent.width;
         height: parent.height;
-        source: @image-url("../wallpaper-tile.png");
-        horizontal-tiling: repeat;
-        vertical-tiling: repeat;
-        colorize: root.fg;
+        source: Theme.wp-image;
+        image-fit: cover;
     }
-    if root.safe-scale != 1.0: Rectangle {
+    // Keeps the text of the bubbles readable over any picture.
+    if root.pictured: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.dark ? #00000040 : #ffffff30;
+    }
+    if !root.pictured: Rectangle {
         for i in root.cols * root.rows: Image {
             x: Math.mod(i, root.cols) * root.tile;
             y: Math.floor(i / root.cols) * root.tile;

@@ -41,7 +41,19 @@ impl EventHandler for Pump {
                 ui_apply(move |b| b.on_qr(&code));
             }
             Event::PairSuccess(_) => {
-                ui_apply(|b| b.on_status(&t("status.connecting")));
+                ui_apply(|b| {
+                    b.pairing_rejection = None;
+                    b.on_status(&t("status.connecting"));
+                });
+            }
+            Event::PairError(e) => {
+                // Only the reason: the payload also names the account.
+                log::warn!("[wa] pairing rejected: {}", e.error);
+                ui_apply(|b| b.on_link_rejected("pairing.rejected"));
+            }
+            Event::QrScannedWithoutMultidevice(_) => {
+                log::warn!("[wa] QR scanned by a phone without multi-device");
+                ui_apply(|b| b.on_link_rejected("pairing.multidevice_required"));
             }
             Event::PairingCodeError(e) => {
                 eprintln!("[wa] pair code request failed: {}", e.error);
@@ -80,6 +92,12 @@ impl EventHandler for Pump {
                 self.stopped.store(true, Ordering::Relaxed);
                 ui_apply(|b| b.on_fatal("conflict"));
             }
+            Event::TemporaryBan(ban) => {
+                eprintln!("[wa] temporary ban: {}", ban.code);
+                self.stopped.store(true, Ordering::Relaxed);
+                let hours = ban.expire.as_secs().div_ceil(3600);
+                ui_apply(move |b| b.on_temporary_ban(hours));
+            }
             Event::LoggedOut(_) => {
                 self.stopped.store(true, Ordering::Relaxed);
                 ui_apply(|b| b.on_status(&t("status.session_ended")));
@@ -108,7 +126,7 @@ impl EventHandler for Pump {
                 log::info!(
                     "[wa] undecryptable ts={} msg_ts={} group={} unavailable={} chat={}",
                     crate::store::now_secs(),
-                    u.info.timestamp.timestamp(),
+                    u.info.timestamp.as_secs(),
                     u.info.source.is_group,
                     u.is_unavailable,
                     chat_tag(&u.info.source.chat.to_non_ad_string())
@@ -182,7 +200,7 @@ impl EventHandler for Pump {
                 let chat = receipt.source.chat.to_non_ad_string();
                 let ids: Vec<String> = receipt.message_ids.iter().map(|i| i.to_string()).collect();
                 let participant = receipt.source.sender.to_non_ad_string();
-                let timestamp = receipt.timestamp.timestamp();
+                let timestamp = receipt.timestamp.as_secs();
                 let alternate = receipt
                     .source
                     .sender_alt
@@ -220,8 +238,14 @@ impl EventHandler for Pump {
                         chats: Vec::new(),
                         messages: Vec::new(),
                         pushnames: Vec::new(),
+                        aliases: Vec::new(),
                     };
                     for conv in &hs.conversations {
+                        if let Some(pn) = &conv.pn_jid {
+                            chunk.aliases.push((conv.id.clone(), pn.clone()));
+                        } else if let Some(lid) = &conv.lid_jid {
+                            chunk.aliases.push((lid.clone(), conv.id.clone()));
+                        }
                         chunk.chats.push(HistChat {
                             jid: conv.id.clone(),
                             name: conv
@@ -259,9 +283,16 @@ impl EventHandler for Pump {
             Event::IncomingCall(call) => {
                 let from = call.from.to_non_ad_string();
                 let id = call.action.call_id().to_string();
-                let ts = call.timestamp.timestamp();
+                let ts = call
+                    .timestamp
+                    .map(|ts| ts.as_secs())
+                    .unwrap_or_else(crate::store::now_secs);
                 match &call.action {
-                    CallAction::Offer { is_video, .. } => {
+                    CallAction::Offer {
+                        is_video,
+                        group_jid,
+                        ..
+                    } => {
                         // An offer replayed from the offline queue is long
                         // dead. The library turns most of those into
                         // MissedCall already; this is the belt to that
@@ -273,7 +304,7 @@ impl EventHandler for Pump {
                         }
                         let video = *is_video
                             || call.notify.as_deref().is_some_and(|n| n.contains("video"));
-                        let group = call.group.is_some();
+                        let group = group_jid.is_some();
                         // Answering needs the offer itself (the encrypted
                         // callKey and the relay live on it), so park it
                         // until the user picks up or it goes stale.
@@ -298,7 +329,7 @@ impl EventHandler for Pump {
             Event::MissedCall(missed) => {
                 let id = missed.call_id.clone();
                 let from = missed.from.to_non_ad_string();
-                let ts = missed.timestamp.timestamp();
+                let ts = missed.timestamp.as_secs();
                 ui_apply(move |b| b.on_call_missed(&id, &from, ts));
             }
             // Another of our devices picked the call up (or turned it
@@ -315,19 +346,19 @@ impl EventHandler for Pump {
             Event::ChatPresence(update) => {
                 let chat = update.source.chat.to_non_ad_string();
                 let sender = update.source.sender.to_non_ad_string();
-                let state = format!("{:?}", update.state);
-                let media = format!("{:?}", update.media);
-                ui_apply(move |b| b.on_chat_presence(&chat, &sender, &state, &media));
+                let activity = update.state;
+                ui_apply(move |b| b.on_chat_presence(&chat, &sender, activity));
             }
             Event::Presence(update) => {
                 let from = update.from.to_non_ad_string();
-                let available = !update.unavailable;
+                let available =
+                    update.status == whatsapp_rust::types::presence::PresenceStatus::Available;
                 ui_apply(move |b| b.on_presence(&from, available));
             }
             Event::PinUpdate(u) => {
                 let jid = u.jid.to_non_ad_string();
                 let pinned = u.action.pinned.unwrap_or(false);
-                let stamp = pin_stamp(pinned, u.timestamp.timestamp());
+                let stamp = pin_stamp(pinned, u.timestamp.as_secs());
                 ui_apply(move |b| b.on_chat_flag(&jid, Some(stamp), None));
             }
             Event::ArchiveUpdate(u) => {
@@ -394,7 +425,7 @@ impl EventHandler for Pump {
                 let jid = u.group_jid.to_non_ad_string();
                 let actor = u.participant.as_ref().map(|j| j.to_non_ad_string());
                 let actor_pn = u.participant_pn.as_ref().map(|j| j.to_non_ad_string());
-                let ts = u.timestamp.timestamp();
+                let ts = u.timestamp.as_secs();
                 let people =
                     |list: &[whatsapp_rust::wacore::stanza::groups::GroupParticipantInfo]| {
                         list.iter()
@@ -421,6 +452,7 @@ impl EventHandler for Pump {
                     A::Add {
                         participants,
                         reason,
+                        ..
                     } => {
                         change.kind = "add";
                         change.who = people(participants);
@@ -430,11 +462,11 @@ impl EventHandler for Pump {
                         change.kind = "remove";
                         change.who = people(participants);
                     }
-                    A::Promote { participants } => {
+                    A::Promote { participants, .. } => {
                         change.kind = "promote";
                         change.who = people(participants);
                     }
-                    A::Demote { participants } => {
+                    A::Demote { participants, .. } => {
                         change.kind = "demote";
                         change.who = people(participants);
                     }
@@ -469,7 +501,9 @@ impl EventHandler for Pump {
                     .or_else(|| u.action.first_name.clone())
                     .unwrap_or_default();
                 if !name.is_empty() {
-                    ui_apply(move |b| b.on_contact(&jid, &name));
+                    let lid = u.action.lid_jid.clone();
+                    let pn = u.action.pn_jid.clone();
+                    ui_apply(move |b| b.on_contact(&jid, &name, lid.as_deref(), pn.as_deref()));
                 }
             }
             Event::BusinessStatusUpdate(u) => {
@@ -555,7 +589,8 @@ pub(super) fn disconnect_kind(reason: &whatsapp_rust::wacore::net::DisconnectRea
         R::ServerClose { code, .. } => format!("server_close:{}", code.unwrap_or(0)),
         R::StreamEnded => "stream_ended".into(),
         R::ReadError(_) => "read_error".into(),
-        R::Unknown => "unknown".into(),
+        R::PrimaryAppStateInitializationFailed => "app_state_init".into(),
+        _ => "unknown".into(),
     }
 }
 

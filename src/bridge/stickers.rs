@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) const STICKER_CACHE_MAX: usize = 64;
 
-pub(super) const STICKER_CACHE_BYTES: usize = 24 * 1024 * 1024;
+pub(super) const STICKER_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 impl Bridge {
     // ---- sticker & GIF pickers ----
@@ -95,6 +95,60 @@ impl Bridge {
                 continue;
             }
             self.request_automatic_media(&m);
+        }
+    }
+
+    // A sticker starts muted; a tap unmutes it and another mutes it again.
+    pub(super) fn play_sticker_sound(&mut self, id: &str) {
+        let muting = self.sticker_sound_id.as_deref() == Some(id);
+        self.mute_sticker();
+        if muting {
+            return;
+        }
+        let Some(sound) = self
+            .find_message(id)
+            .and_then(|m| m.raw.as_deref())
+            .and_then(crate::wa_map::sticker_sound)
+        else {
+            return;
+        };
+        let mimetype = sound
+            .audio_message
+            .as_option()
+            .and_then(|a| a.mimetype.clone())
+            .unwrap_or_else(|| "audio/ogg; codecs=opus".into());
+        self.sticker_sound_id = Some(id.to_string());
+        self.patch_row(id, |row| row.soundOn = true);
+        self.wa.send(Cmd::Media {
+            id: format!("{id}-sound"),
+            mimetype,
+            message: std::sync::Arc::new(sound),
+            want: MediaWant::StickerSound,
+        });
+    }
+
+    pub(super) fn mute_sticker(&mut self) {
+        self.sticker_sound = None;
+        if let Some(id) = self.sticker_sound_id.take() {
+            self.patch_row(&id, |row| row.soundOn = false);
+        }
+    }
+
+    pub fn on_sticker_sound(&mut self, id: &str, buffer: crate::audio::AudioBuffer) {
+        // Muted again, or another one tapped, while it was downloading.
+        if self.sticker_sound_id.as_deref() != id.strip_suffix("-sound") {
+            return;
+        }
+        // A voice note stops for it rather than playing over it.
+        if let Some(playing) = self.audio.as_ref().filter(|a| !a.paused) {
+            let id = playing.id.clone();
+            self.toggle_audio(&id);
+        }
+        self.sticker_sound = crate::audio::Player::start(&buffer, 0.0);
+        match &self.sticker_sound {
+            // Loops until the sticker is muted again.
+            Some(player) => player.repeat(),
+            None => self.mute_sticker(),
         }
     }
 

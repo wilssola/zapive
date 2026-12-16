@@ -233,6 +233,13 @@ impl Bridge {
         }
         self.refresh_search_hits();
         self.ensure_avatars();
+        // A chat pinned, muted or named under a lid must join the one its
+        // messages are filed under, or it shows up empty beside it.
+        let mut lids = self.store.unmatched_lids();
+        lids.retain(|lid| self.requested_lids.insert(lid.clone()));
+        if !lids.is_empty() {
+            self.wa.send(Cmd::LearnLids(lids));
+        }
         self.schedule_save();
     }
 
@@ -349,6 +356,7 @@ impl Bridge {
                 }
                 b.vault = Some(vault);
             }
+            b.resume_backfill();
         });
     }
 

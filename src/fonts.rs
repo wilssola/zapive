@@ -10,10 +10,25 @@ static NOTO_EMOJI: &[u8] = include_bytes!("../ui/fonts/noto_color/NotoColorEmoji
 // Must run before the first window is created.
 pub fn install_emoji() {
     let mut collection = slint::fontique_011::shared_collection();
-    let blob = fontique::Blob::new(std::sync::Arc::new(NOTO_EMOJI));
-    let Some((emoji, _)) = collection.register_fonts(blob, None).into_iter().next() else {
-        log::warn!("[fonts] the bundled emoji font did not register");
-        return;
+    // The plain software renderer reads colour bitmaps and layered outlines,
+    // not the paint graphs of the bundled font: use the system's emoji there.
+    let system = crate::raster::plain_software()
+        .then(|| {
+            SYSTEM_EMOJI
+                .iter()
+                .find_map(|name| collection.family_id(name))
+        })
+        .flatten();
+    let emoji = match system {
+        Some(family) => family,
+        None => {
+            let blob = fontique::Blob::new(std::sync::Arc::new(NOTO_EMOJI));
+            let Some((family, _)) = collection.register_fonts(blob, None).into_iter().next() else {
+                log::warn!("[fonts] the bundled emoji font did not register");
+                return;
+            };
+            family
+        }
     };
     for generic in [GenericFamily::SansSerif, GenericFamily::SystemUi] {
         let mut stack: Vec<_> = collection.generic_families(generic).collect();
@@ -22,4 +37,49 @@ pub fn install_emoji() {
         collection.set_generic_families(generic, stack.into_iter());
     }
     collection.set_generic_families(GenericFamily::Emoji, std::iter::once(emoji));
+    // Names use symbols, "fancy" letters and scripts the interface font has
+    // no glyph for. List installed fonts that do, after everything else.
+    let extra: Vec<_> = FALLBACKS
+        .iter()
+        .filter_map(|name| collection.family_id(name))
+        .collect();
+    for generic in [GenericFamily::SansSerif, GenericFamily::SystemUi] {
+        let mut stack: Vec<_> = collection.generic_families(generic).collect();
+        stack.retain(|f| !extra.contains(f));
+        stack.extend(extra.iter().copied());
+        collection.set_generic_families(generic, stack.into_iter());
+    }
 }
+
+const SYSTEM_EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
+
+// Whichever of these the system has; the rest are skipped.
+const FALLBACKS: &[&str] = &[
+    // Windows
+    "Segoe UI Symbol",
+    "Cambria Math",
+    "Segoe UI Historic",
+    "Nirmala UI",
+    "Leelawadee UI",
+    "Ebrima",
+    "Gadugi",
+    "Myanmar Text",
+    "Mongolian Baiti",
+    "Microsoft Yi Baiti",
+    "Microsoft Himalaya",
+    "Microsoft YaHei UI",
+    "Microsoft JhengHei UI",
+    "Yu Gothic UI",
+    "Malgun Gothic",
+    "SimSun-ExtB",
+    // macOS
+    "Apple Symbols",
+    "STIX Two Math",
+    "Arial Unicode MS",
+    // Linux
+    "Noto Sans Symbols",
+    "Noto Sans Symbols 2",
+    "Noto Sans Math",
+    "Noto Sans CJK SC",
+    "DejaVu Sans",
+];

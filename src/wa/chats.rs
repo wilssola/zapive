@@ -39,18 +39,16 @@ fn newsletter_web(
     if id.is_empty() || timestamp > i64::MAX as u64 {
         return None;
     }
-    Some(wa::WebMessageInfo {
-        key: Some(wa::MessageKey {
+    Some(pb!(wa::WebMessageInfo {
+        key: Some(pb!(wa::MessageKey {
             remote_jid: Some(jid.to_string()),
             id: Some(id),
             from_me: Some(from_me),
-            ..Default::default()
-        })
+        }))
         .into(),
         message: message?.into(),
         message_timestamp: Some(timestamp),
-        ..Default::default()
-    })
+    }))
 }
 
 async fn newsletter_page(ctx: &Ctx, jid: String, requested: bool) {
@@ -80,7 +78,8 @@ async fn newsletter_page(ctx: &Ctx, jid: String, requested: bool) {
                 Some(
                     page.into_iter()
                         .filter_map(|m| {
-                            newsletter_web(&jid, m.message_id, m.timestamp, m.is_sender, m.message)
+                            let id = m.message_id.map(|id| id.into_string()).unwrap_or_default();
+                            newsletter_web(&jid, id, m.timestamp, m.is_sender, m.message)
                         })
                         .collect(),
                 )
@@ -215,16 +214,14 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 }
                 // One-to-one chats carry the timer as a protocol
                 // message, the way the phone announces it.
-                use whatsapp_rust::waproto::buffa::MessageField;
-                let pm = wa::message::ProtocolMessage {
+                use whatsapp_rust::waproto::protobuf::MessageField;
+                let pm = pb!(wa::message::ProtocolMessage {
                     r#type: Some(wa::message::protocol_message::Type::EPHEMERAL_SETTING),
                     ephemeral_expiration: Some(secs),
-                    ..Default::default()
-                };
-                let message = wa::Message {
+                });
+                let message = pb!(wa::Message {
                     protocol_message: MessageField::some(pm),
-                    ..Default::default()
-                };
+                });
                 if let Err(e) = client.send_message(target, message).await {
                     action_failed(epoch, format!("[wa] ephemeral setting failed: {e}"));
                 }
@@ -238,7 +235,11 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 };
                 if let Err(e) = client
                     .chat_actions()
-                    .clear_chat(&target, false, false, cleared_range(newest))
+                    .clear_chat_with_options(
+                        &target,
+                        whatsapp_rust::ClearChatOptions::default(),
+                        cleared_range(newest),
+                    )
                     .await
                 {
                     eprintln!("[wa] clear chat failed: {e}");
@@ -268,20 +269,20 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         } => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                use whatsapp_rust::waproto::buffa::MessageField;
-                let value = wa::SyncActionValue {
-                    label_edit_action: MessageField::some(wa::sync_action_value::LabelEditAction {
-                        name: Some(name),
-                        color: Some(color),
-                        predefined_id: None,
-                        deleted: Some(false),
-                        order_index: Some(order),
-                        is_active: Some(true),
-                        ..Default::default()
-                    }),
+                use whatsapp_rust::waproto::protobuf::MessageField;
+                let value = pb!(wa::SyncActionValue {
+                    label_edit_action: MessageField::some(pb!(
+                        wa::sync_action_value::LabelEditAction {
+                            name: Some(name),
+                            color: Some(color),
+                            predefined_id: None,
+                            deleted: Some(false),
+                            order_index: Some(order),
+                            is_active: Some(true),
+                        }
+                    )),
                     timestamp: Some(now_ms()),
-                    ..Default::default()
-                };
+                });
                 if let Err(e) = client
                     .send_app_state_action(&whatsapp_rust::schemas::LABEL_EDIT, &[&id], &value)
                     .await
@@ -293,15 +294,15 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::LabelDelete(id) => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                use whatsapp_rust::waproto::buffa::MessageField;
-                let value = wa::SyncActionValue {
-                    label_edit_action: MessageField::some(wa::sync_action_value::LabelEditAction {
-                        deleted: Some(true),
-                        ..Default::default()
-                    }),
+                use whatsapp_rust::waproto::protobuf::MessageField;
+                let value = pb!(wa::SyncActionValue {
+                    label_edit_action: MessageField::some(pb!(
+                        wa::sync_action_value::LabelEditAction {
+                            deleted: Some(true),
+                        }
+                    )),
                     timestamp: Some(now_ms()),
-                    ..Default::default()
-                };
+                });
                 if let Err(e) = client
                     .send_app_state_action(&whatsapp_rust::schemas::LABEL_EDIT, &[&id], &value)
                     .await
@@ -313,17 +314,13 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::LabelChat { label_id, jid, on } => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                use whatsapp_rust::waproto::buffa::MessageField;
-                let value = wa::SyncActionValue {
-                    label_association_action: MessageField::some(
-                        wa::sync_action_value::LabelAssociationAction {
-                            labeled: Some(on),
-                            ..Default::default()
-                        },
-                    ),
+                use whatsapp_rust::waproto::protobuf::MessageField;
+                let value = pb!(wa::SyncActionValue {
+                    label_association_action: MessageField::some(pb!(
+                        wa::sync_action_value::LabelAssociationAction { labeled: Some(on) }
+                    ),),
                     timestamp: Some(now_ms()),
-                    ..Default::default()
-                };
+                });
                 if let Err(e) = client
                     .send_app_state_action(
                         &whatsapp_rust::schemas::LABEL_JID,
@@ -339,18 +336,21 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::Favorites(jids) => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                use whatsapp_rust::waproto::buffa::MessageField;
+                use whatsapp_rust::waproto::protobuf::MessageField;
                 let favorites = jids
                     .into_iter()
-                    .map(|id| wa::sync_action_value::favorites_action::Favorite { id: Some(id) })
+                    .map(|id| {
+                        pb!(wa::sync_action_value::favorites_action::Favorite { id: Some(id) })
+                    })
                     .collect();
-                let value = wa::SyncActionValue {
-                    favorites_action: MessageField::some(wa::sync_action_value::FavoritesAction {
-                        favorites,
-                    }),
+                let value = pb!(wa::SyncActionValue {
+                    favorites_action: MessageField::some(pb!(
+                        wa::sync_action_value::FavoritesAction {
+                            favorites: favorites,
+                        }
+                    )),
                     timestamp: Some(now_ms()),
-                    ..Default::default()
-                };
+                });
                 if let Err(e) = client
                     .send_app_state_action(&whatsapp_rust::schemas::FAVORITES, &[], &value)
                     .await
@@ -366,7 +366,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         } => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                use whatsapp_rust::waproto::buffa::{Message as _, MessageField};
+                use whatsapp_rust::waproto::protobuf::{Message as _, MessageField};
                 let Some(to) = parse_jid(&group) else {
                     action_failed(epoch, "Invalid destination JID");
                     crate::bridge::wa_apply_at(epoch, |b| b.on_share_result(false));
@@ -378,10 +378,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                     .filter_map(|m| m.message_timestamp)
                     .min()
                     .unwrap_or(0) as i64;
-                let bundle = wa::GroupHistory {
-                    messages,
-                    ..Default::default()
-                };
+                let bundle = pb!(wa::GroupHistory { messages: messages });
                 let bytes = bundle.encode_to_vec();
                 let upload = match client
                     .upload(
@@ -398,27 +395,26 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                         return;
                     }
                 };
-                let message = wa::Message {
-                    message_history_bundle: MessageField::some(wa::message::MessageHistoryBundle {
-                        mimetype: Some("application/x-protobuf".into()),
-                        file_sha256: Some(upload.file_sha256.to_vec()),
-                        media_key: Some(upload.media_key.to_vec()),
-                        file_enc_sha256: Some(upload.file_enc_sha256.to_vec()),
-                        direct_path: Some(upload.direct_path),
-                        media_key_timestamp: Some(upload.media_key_timestamp),
-                        message_history_metadata: MessageField::some(
-                            wa::message::MessageHistoryMetadata {
-                                history_receivers: vec![member.clone()],
-                                oldest_message_timestamp_in_window: Some(oldest),
-                                message_count: Some(count),
-                                oldest_message_timestamp_in_bundle: Some(oldest),
-                                ..Default::default()
-                            },
-                        ),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                };
+                let message = pb!(wa::Message {
+                    message_history_bundle: MessageField::some(pb!(
+                        wa::message::MessageHistoryBundle {
+                            mimetype: Some("application/x-protobuf".into()),
+                            file_sha256: Some(upload.file_sha256.to_vec()),
+                            media_key: Some(upload.media_key.to_vec()),
+                            file_enc_sha256: Some(upload.file_enc_sha256.to_vec()),
+                            direct_path: Some(upload.direct_path),
+                            media_key_timestamp: Some(upload.media_key_timestamp),
+                            message_history_metadata: MessageField::some(pb!(
+                                wa::message::MessageHistoryMetadata {
+                                    history_receivers: vec![member.clone()],
+                                    oldest_message_timestamp_in_window: Some(oldest),
+                                    message_count: Some(count),
+                                    oldest_message_timestamp_in_bundle: Some(oldest),
+                                }
+                            ),),
+                        }
+                    )),
+                });
                 match client.send_message(to, message).await {
                     Ok(_) => crate::bridge::wa_apply_at(epoch, |b| b.on_share_result(true)),
                     Err(e) => {
@@ -483,10 +479,9 @@ mod newsletter_tests {
     #[test]
     fn newsletter_history_preserves_wire_id_and_deduplicates_without_unread() {
         let jid = "123456@newsletter";
-        let message = wa::Message {
+        let message = pb!(wa::Message {
             conversation: Some("Invented channel post".into()),
-            ..Default::default()
-        };
+        });
         let web = newsletter_web(jid, "wire-id".into(), 1700000000, false, Some(message)).unwrap();
         assert_eq!(web.key.as_option().unwrap().id.as_deref(), Some("wire-id"));
         let mut store = crate::store::Store::default();

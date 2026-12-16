@@ -3,6 +3,22 @@
 
 slint::include_modules!();
 
+// whatsapp-rust 0.8 marks the protobuf types `non_exhaustive`, which rules out
+// struct literals. This keeps their shape: start from the default and assign.
+// It must stay above the `mod` lines to be visible inside them.
+macro_rules! pb {
+    ($ty:ty { $($field:ident: $value:expr),* $(,)? }) => {{
+        let mut message = <$ty>::default();
+        $(message.$field = $value;)*
+        message
+    }};
+    ($ty:ty { $($field:ident: $value:expr,)* ..$base:expr }) => {{
+        let mut message: $ty = $base;
+        $(message.$field = $value;)*
+        message
+    }};
+}
+
 mod audio;
 mod bridge;
 mod call;
@@ -17,6 +33,7 @@ mod jobs;
 mod link_preview;
 mod logging;
 mod markup;
+mod material;
 mod mcp;
 mod media;
 mod mime;
@@ -24,12 +41,16 @@ mod outbox;
 mod paths;
 mod pdf;
 mod platform;
+mod privacy;
 mod qr;
+mod raster;
 mod search;
 mod single;
 mod sound;
 mod store;
+mod tls;
 mod translation;
+mod ui_scale;
 mod update;
 mod vault;
 mod video;
@@ -43,6 +64,7 @@ use tokio::runtime::Runtime;
 pub(crate) static RT: OnceLock<Runtime> = OnceLock::new();
 
 fn main() {
+    tls::install();
     // Demo mode comes first: it redirects the data directories before any
     // code can open the real vault or cache.
     #[cfg(feature = "demo")]
@@ -109,6 +131,14 @@ fn main() {
     let locale = i18n::resolve_locale(&language, sys_locale::get_locale().as_deref());
     i18n::set_locale(locale);
     let use_pt = locale == i18n::Locale::Pt;
+    // The UI scale must reach the toolkit before the window is created and
+    // before any thread exists: the environment is only read at that point.
+    let ui_scale = ui_scale::parse(&app_vault.setting_get("ui_scale").unwrap_or_default());
+    ui_scale::remember_started_with(ui_scale);
+    if let Some(factor) = ui_scale::env_factor(platform::system_dpi(), ui_scale) {
+        // SAFETY: still the only thread; the tokio runtime is built below.
+        unsafe { std::env::set_var("SLINT_SCALE_FACTOR", factor) };
+    }
     let rt = RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             // Two was enough for messaging, but a call adds the relay
@@ -133,11 +163,16 @@ fn main() {
 
     fonts::install_emoji();
     let ui = AppWindow::new().expect("failed to create the main window");
+    privacy::install(&ui);
     watch_first_frame(&ui, &graphics);
     slint::select_bundled_translation(if use_pt { "pt" } else { "en_US" })
         .expect("selected bundled locale must exist");
     ui.set_native_backdrop(false);
-    apply_native_backdrop(&ui);
+    let saved_material = app_vault
+        .setting_get("window_material")
+        .unwrap_or_else(|| material::AUTO.into());
+    offer_materials(&ui, &saved_material);
+    apply_native_backdrop(&ui, &saved_material);
     ui.set_language_mode(language.as_str().into());
     ui.set_autostart(platform::autostart_enabled());
     // Both off by default: the current behaviour (no receipts sent, a
@@ -173,6 +208,7 @@ fn main() {
     ui.set_blur_photos(app_vault.setting_get("privacy_blur_photos").as_deref() == Some("1"));
     ui.set_blur_messages(app_vault.setting_get("privacy_blur_messages").as_deref() == Some("1"));
     ui.set_blur_media(app_vault.setting_get("privacy_blur_media").as_deref() == Some("1"));
+    let idle_trim = slint::Timer::default();
     {
         use slint::winit_030::{
             EventResult, WinitWindowAccessor,
@@ -181,7 +217,31 @@ fn main() {
         let handle = ui.as_weak();
         let mut cursor = None;
         let mut right_press_consumed = false;
+        let last_input = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+        let seen_input = last_input.clone();
+        let mut trimmed: Option<std::time::Instant> = None;
+        idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_POLL, move || {
+            let input = seen_input.get();
+            if trim_due(
+                input.elapsed(),
+                trimmed.map(|at| (at > input, at.elapsed())),
+            ) {
+                trimmed = Some(std::time::Instant::now());
+                bridge::ui_apply(|b| b.release_idle_memory());
+            }
+        });
+        let mut message_drag = bridge::MessageDrag::default();
         ui.window().on_winit_window_event(move |window, event| {
+            media::set_display_scale(f64::from(window.scale_factor()));
+            if matches!(
+                event,
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::KeyboardInput { .. }
+            ) {
+                last_input.set(std::time::Instant::now());
+            }
             match event {
                 WindowEvent::CursorMoved { position, .. } => {
                     cursor = Some(*position);
@@ -189,13 +249,29 @@ fn main() {
                         let p = position.to_logical::<f32>(f64::from(window.scale_factor()));
                         ui.set_pointer_x(p.x);
                         ui.set_pointer_y(p.y);
+                        message_drag.moved(&ui, p.x, p.y);
                     }
                 }
                 WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
                     cursor = None;
+                    if matches!(event, WindowEvent::Focused(false)) {
+                        message_drag.released();
+                    }
                     if let Some(ui) = handle.upgrade() {
                         ui.set_pointer_x(-1.0);
                         ui.set_pointer_y(-1.0);
+                    }
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if *state == ElementState::Released {
+                        message_drag.released();
+                    } else if let (Some(ui), Some(position)) = (handle.upgrade(), cursor) {
+                        let p = position.to_logical::<f32>(f64::from(window.scale_factor()));
+                        message_drag.pressed(&ui, p.x, p.y);
                     }
                 }
                 WindowEvent::MouseInput {
@@ -227,6 +303,9 @@ fn main() {
                 && let Some(ui) = handle.upgrade()
             {
                 ui.set_window_active(*focused);
+                if *focused {
+                    bridge::ui_apply(|b| b.set_window_idle(false));
+                }
                 #[cfg(windows)]
                 platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
             }
@@ -328,8 +407,11 @@ fn main() {
     let tray_poll = slint::Timer::default();
     #[cfg(windows)]
     if let Some((_tray, open_id, exit_id)) = &tray {
-        ui.window()
-            .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        ui.window().on_close_requested(|| {
+            // Closing to the tray sends no resize: say so here.
+            bridge::ui_apply(|b| b.set_window_idle(true));
+            slint::CloseRequestResponse::HideWindow
+        });
         let handle = ui.as_weak();
         let (open_id, exit_id) = (open_id.clone(), exit_id.clone());
         tray_poll.start(
@@ -419,69 +501,48 @@ fn main() {
     update::relaunch_if_requested();
 }
 
-// Asks the OS for a translucent backdrop behind the window. The UI only
-// goes see-through once the effect is actually applied; everywhere else it
-// keeps its opaque fallback.
-fn apply_native_backdrop(ui: &AppWindow) {
-    #[cfg(windows)]
-    {
-        use windows::Wdk::System::SystemServices::RtlGetVersion;
-        use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
-        let supported = unsafe {
-            RtlGetVersion(&mut version).is_ok()
-                && version.dwMajorVersion >= 10
-                && version.dwBuildNumber >= 22_621
-        };
-        if !supported {
+// Asks the OS for a translucent material behind the window. The UI only goes
+// see-through once one is actually applied; everywhere else it keeps its
+// opaque fallback.
+fn apply_native_backdrop(ui: &AppWindow, saved: &str) {
+    let Some(material) = material::choose(saved, material::available()) else {
+        return;
+    };
+    let weak = ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Some(ui) = weak.upgrade() else {
             return;
+        };
+        use slint::winit_030::WinitWindowAccessor;
+        if let Ok(window) = ui.window().winit_window().await {
+            #[cfg(target_os = "macos")]
+            platform::set_glass_appearance(&window, &ui.get_theme_mode());
+            ui.set_native_backdrop(platform::apply_material(
+                &window,
+                material,
+                ui.get_dark_theme(),
+            ));
+            #[cfg(windows)]
+            platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
         }
-        let weak = ui.as_weak();
-        let _ = slint::spawn_local(async move {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            use slint::winit_030::WinitWindowAccessor;
-            use slint::winit_030::winit::platform::windows::{BackdropType, WindowExtWindows};
-            if let Ok(window) = ui.window().winit_window().await {
-                window.set_system_backdrop(BackdropType::TransientWindow);
-                ui.set_native_backdrop(true);
-                #[cfg(windows)]
-                platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
-            }
-        });
-    }
-    #[cfg(unix)]
-    {
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            let is_kde_wayland = std::env::var("XDG_SESSION_TYPE")
-                .is_ok_and(|session| session.eq_ignore_ascii_case("wayland"))
-                && std::env::var("XDG_CURRENT_DESKTOP")
-                    .is_ok_and(|desktop| desktop.to_ascii_uppercase().contains("KDE"));
-            if !is_kde_wayland {
-                return;
-            }
-        }
-        let weak = ui.as_weak();
-        let _ = slint::spawn_local(async move {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            use slint::winit_030::WinitWindowAccessor;
-            if let Ok(window) = ui.window().winit_window().await {
-                window.set_blur(true);
-                ui.set_native_backdrop(true);
-            }
-        });
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = ui;
-    }
+    });
+}
+
+// The choices for this system, "auto" first, as the settings row lists them.
+fn offer_materials(ui: &AppWindow, saved: &str) {
+    let available = material::available();
+    let mut labels = vec![i18n::t("settings.appearance.material_auto").into()];
+    labels.extend(
+        available
+            .iter()
+            .map(|m| slint::SharedString::from(m.name())),
+    );
+    let index = available
+        .iter()
+        .position(|m| m.key() == saved)
+        .map_or(0, |i| i + 1);
+    ui.set_material_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
+    ui.set_material_index(index as i32);
 }
 
 // Coming back from the tray goes through Slint: the toolkit tracks the
@@ -570,6 +631,11 @@ fn select_renderer() -> GraphicsStart {
         };
         selector.select().map_err(|error| error.to_string())
     });
+    // Neither of these draws the bundled colour emoji; both draw the system's.
+    raster::set_plain_software(matches!(
+        selected,
+        Ok(Some("software" | "femtovg" | "femtovg-wgpu"))
+    ));
     let active = match selected {
         Ok(attempt) => {
             log::info!("[gfx] renderer selected: {}", attempt.unwrap_or("auto"));
@@ -583,6 +649,18 @@ fn select_renderer() -> GraphicsStart {
         }
     };
     GraphicsStart { active, marked }
+}
+
+const IDLE_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(8);
+const IDLE_TRIM_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+const IDLE_TRIM_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+// Once when the user stops, then now and then for what arrives meanwhile:
+// trimming more often only faults the same pages straight back in.
+// `last` is whether the previous trim came after the latest input, and its age.
+fn trim_due(quiet: std::time::Duration, last: Option<(bool, std::time::Duration)>) -> bool {
+    quiet >= IDLE_TRIM_AFTER
+        && last.is_none_or(|(since_input, age)| !since_input || age >= IDLE_TRIM_AGAIN)
 }
 
 static MARKER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1148,4 +1226,20 @@ fn overlay_selftest() {
         }
     });
     win.run().expect("event loop");
+}
+
+#[cfg(test)]
+mod idle_trim_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn memory_is_trimmed_once_per_pause_and_again_after_a_minute() {
+        let s = Duration::from_secs;
+        assert!(!trim_due(s(7), None));
+        assert!(trim_due(s(8), None));
+        assert!(!trim_due(s(20), Some((true, s(10)))));
+        assert!(trim_due(s(70), Some((true, s(60)))));
+        assert!(trim_due(s(8), Some((false, s(9)))));
+    }
 }

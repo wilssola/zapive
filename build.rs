@@ -72,6 +72,17 @@ fn embed_windows_resources() {
     res.set_icon("ui/zapive.ico");
     res.set("ProductName", "Zapive");
     res.set("FileDescription", "Zapive");
+    // Windows' segment heap holds less memory than the old one and gives
+    // freed pages back sooner.
+    res.set_manifest(
+        r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <heapType xmlns="http://schemas.microsoft.com/SMI/2020/WindowsSettings">SegmentHeap</heapType>
+    </windowsSettings>
+  </application>
+</assembly>"#,
+    );
     if let Err(e) = res.compile() {
         println!("cargo:warning=winresource failed: {e}");
     }

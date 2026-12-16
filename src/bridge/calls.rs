@@ -164,7 +164,11 @@ impl Bridge {
     // focused (`window-active`), which it is not once a call window takes
     // the focus; the backdrop and the chosen style are what decide the look.
     pub(super) fn main_glass(&self) -> bool {
-        self.ui.get_native_backdrop() && self.ui.get_theme_style() == "glass"
+        // The call window has no system material of its own on macOS, and a
+        // see-through one there shows the desktop, title bar included.
+        !cfg!(target_os = "macos")
+            && self.ui.get_native_backdrop()
+            && self.ui.get_theme_style() == "glass"
     }
 
     // Keeps an open call window in step with the appearance settings.
@@ -225,10 +229,12 @@ impl Bridge {
         });
         self.queue_avatar(&jid);
         let dark = self.ui.get_dark_theme();
+        let photos = self.ui.get_blur_photos();
         let Some(win) = self.call_window() else {
             return;
         };
         // The call window carries its own copy of the theme global.
+        crate::privacy::install_call(&win, photos);
         win.set_dark_theme(dark);
         win.set_glass(self.main_glass());
         win.set_state(state.into());

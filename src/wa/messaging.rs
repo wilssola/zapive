@@ -1,5 +1,20 @@
 // Sending and acting on messages: reactions, edits, revokes, pins, receipts, forwards.
 use super::*;
+use whatsapp_rust::{
+    EditRequest, Jid, MessageId, MessageRef, PinDuration, SendOptions, SendRequest,
+};
+
+// Addresses an existing chat message. `sender` is only needed for another
+// person's message in a group.
+fn message_ref<'a>(
+    chat: &'a Jid,
+    id: &str,
+    sender: Option<&'a Jid>,
+    from_me: bool,
+) -> Result<MessageRef<'a>, String> {
+    let id = MessageId::new(id).map_err(|e| e.to_string())?;
+    MessageRef::new(chat, id, sender, from_me).map_err(|e| e.to_string())
+}
 
 pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
     let epoch = ctx.epoch;
@@ -14,13 +29,15 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             let client = ctx.client.clone();
             tokio::spawn(async move {
                 let Some(chat) = parse_jid(&jid) else { return };
-                let key = whatsapp_rust::message_key(
-                    id,
-                    &chat,
-                    from_me,
-                    participant.and_then(|p| parse_jid(&p)).as_ref(),
-                );
-                if let Err(e) = client.send_reaction(chat, key, &emoji).await {
+                let sender = participant.and_then(|p| parse_jid(&p));
+                let result = match message_ref(&chat, &id, sender.as_ref(), from_me) {
+                    Ok(target) => client
+                        .send_reaction(&target, &emoji)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = result {
                     eprintln!("[wa] reaction failed: {e}");
                 }
             });
@@ -32,10 +49,14 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                     action_failed(epoch, "Invalid destination JID");
                     return;
                 };
-                if let Err(e) = client
-                    .revoke_message(chat, id, whatsapp_rust::send::RevokeType::Sender)
-                    .await
-                {
+                let result = match message_ref(&chat, &id, None, true) {
+                    Ok(target) => client
+                        .revoke_message(&target)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = result {
                     action_failed(epoch, format!("[wa] revoke failed: {e}"));
                 }
             });
@@ -44,16 +65,22 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             let client = ctx.client.clone();
             tokio::spawn(async move {
                 let Some(chat) = parse_jid(&jid) else { return };
-                let message = wa::Message {
+                let message = pb!(wa::Message {
                     conversation: Some(text),
-                    ..Default::default()
+                });
+                let result = match message_ref(&chat, &id, None, true) {
+                    Ok(target) => client
+                        .edit_message(EditRequest::new(target, message.clone()))
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
                 };
-                match client.edit_message(chat, id.clone(), message.clone()).await {
+                match result {
                     Ok(_) => {
                         let timestamp = crate::store::now_secs();
                         ui_apply(move |b| b.on_message_edit(&jid, &id, &message, timestamp));
                     }
-                    Err(e) => ui_apply(move |b| b.message_action_failed(&e.to_string())),
+                    Err(e) => ui_apply(move |b| b.message_action_failed(&e)),
                 }
             });
         }
@@ -67,18 +94,17 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             let client = ctx.client.clone();
             tokio::spawn(async move {
                 let Some(chat) = parse_jid(&jid) else { return };
-                let key = wa::MessageKey {
-                    remote_jid: Some(jid.clone()),
-                    id: Some(id.clone()),
-                    from_me: Some(from_me),
-                    participant,
-                };
-                let result = if pin {
-                    client
-                        .pin_message(chat, key, whatsapp_rust::send::PinDuration::Days7)
+                let sender = participant.and_then(|p| parse_jid(&p));
+                let result = match message_ref(&chat, &id, sender.as_ref(), from_me) {
+                    Ok(target) if pin => client
+                        .pin_message(&target, PinDuration::Days7)
                         .await
-                } else {
-                    client.unpin_message(chat, key).await
+                        .map_err(|e| e.to_string()),
+                    Ok(target) => client
+                        .unpin_message(&target)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
                 };
                 match result {
                     Ok(_) => ui_apply(move |b| {
@@ -92,7 +118,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                             },
                         )
                     }),
-                    Err(e) => ui_apply(move |b| b.message_action_failed(&e.to_string())),
+                    Err(e) => ui_apply(move |b| b.message_action_failed(&e)),
                 }
             });
         }
@@ -121,15 +147,18 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             tokio::spawn(async move {
                 let Some(chat) = parse_jid(&jid) else { return };
                 let participant = participant.and_then(|p| parse_jid(&p));
+                let target = match message_ref(&chat, &id, participant.as_ref(), from_me) {
+                    Ok(target) => target,
+                    Err(e) => {
+                        eprintln!("[wa] star failed: {e}");
+                        return;
+                    }
+                };
                 let actions = client.chat_actions();
                 let result = if starred {
-                    actions
-                        .star_message(&chat, participant.as_ref(), &id, from_me)
-                        .await
+                    actions.star_message(&target).await
                 } else {
-                    actions
-                        .unstar_message(&chat, participant.as_ref(), &id, from_me)
-                        .await
+                    actions.unstar_message(&target).await
                 };
                 if let Err(e) = result {
                     eprintln!("[wa] star failed: {e}");
@@ -184,16 +213,16 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             tokio::spawn(async move {
                 let Some(chat) = parse_jid(&jid) else { return };
                 let participant = participant.and_then(|p| parse_jid(&p));
+                let target = match message_ref(&chat, &id, participant.as_ref(), from_me) {
+                    Ok(target) => target,
+                    Err(e) => {
+                        eprintln!("[wa] delete for me failed: {e}");
+                        return;
+                    }
+                };
                 if let Err(e) = client
                     .chat_actions()
-                    .delete_message_for_me(
-                        &chat,
-                        participant.as_ref(),
-                        &id,
-                        from_me,
-                        false,
-                        Some(ts * 1000),
-                    )
+                    .delete_message_for_me(&target, false, Some(ts * 1000))
                     .await
                 {
                     eprintln!("[wa] delete for me failed: {e}");
@@ -207,6 +236,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
             view_once,
         } => {
             let preparation = crate::outbox::Preparation {
+                quote: None,
                 id: crate::outbox::new_id(),
                 jid,
                 kind: "voice".into(),
@@ -228,17 +258,17 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::SendQueued { id, jid, message } => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                let result = match parse_jid(&jid) {
-                    Some(to) => client
-                        .send_message_with_options(
-                            to,
-                            (*message).clone(),
-                            whatsapp_rust::send::SendOptions::default().with_message_id(id.clone()),
+                let result = match (parse_jid(&jid), MessageId::new(&id)) {
+                    (Some(to), Ok(message_id)) => client
+                        .send(
+                            SendRequest::new(&to, (*message).clone())
+                                .with_options(SendOptions::default().with_message_id(message_id)),
                         )
                         .await
                         .map(|_| ())
                         .map_err(|e| e.to_string()),
-                    None => Err("Invalid destination JID".into()),
+                    (None, _) => Err("Invalid destination JID".into()),
+                    (_, Err(e)) => Err(e.to_string()),
                 };
                 crate::bridge::wa_apply_at(epoch, move |b| b.on_outbox_result(&jid, &id, result));
             });

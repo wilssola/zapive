@@ -254,9 +254,13 @@ fn shots_all(options: &Options, dir: &Path) -> i32 {
 fn show(options: &Options) -> i32 {
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("skia".into())
+        .renderer_name(std::env::var("ZAPIVE_DEMO_RENDERER").unwrap_or_else(|_| "skia".into()))
         .select()
         .expect("failed to select the Skia backend");
+    crate::raster::set_plain_software(
+        std::env::var("ZAPIVE_DEMO_RENDERER")
+            .is_ok_and(|name| name == "software" || name.starts_with("femtovg")),
+    );
     crate::fonts::install_emoji();
     i18n::set_locale(if options.english {
         i18n::Locale::En
@@ -264,6 +268,7 @@ fn show(options: &Options) -> i32 {
         i18n::Locale::Pt
     });
     let ui = AppWindow::new().expect("failed to create the main window");
+    crate::privacy::install(&ui);
     slint::select_bundled_translation(if options.english { "en_US" } else { "pt" })
         .expect("selected bundled locale must exist");
     data::populate(&ui, options.english, options.group);

@@ -144,6 +144,7 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         refresh_queued: false,
         save_queued: false,
         pending_registered: false,
+        pairing_rejection: None,
         account: String::new(),
         epoch: 0,
         registered: false,
@@ -157,8 +158,8 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         draft_sequence: 0,
         locked_backlog: Vec::new(),
         avatars: HashMap::new(),
-        avatar_blurs: HashMap::new(),
         requested_avatars: HashSet::new(),
+        requested_lids: HashSet::new(),
         avatar_tries: HashMap::new(),
         media_inflight: HashSet::new(),
         media_previews: HashMap::new(),
@@ -169,18 +170,20 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         decoded_order: std::collections::VecDeque::new(),
         decoded_bytes: 0,
         warm_order: std::collections::VecDeque::new(),
-        hover_jid: String::new(),
         animated: HashMap::new(),
         anim_order: std::collections::VecDeque::new(),
         anim_bytes: 0,
         anim_timer: slint::Timer::default(),
         activity_timer: slint::Timer::default(),
         avatar_order: std::collections::VecDeque::new(),
+        chat_window: (0, 20),
         window_idle: false,
         idle_since: None,
         stick_requeued: false,
         media_key: crate::vault::KeyHandle::default(),
         audio: None,
+        sticker_sound: None,
+        sticker_sound_id: None,
         audio_rate_idx: 0,
         audio_buffers: HashMap::new(),
         audio_timer: slint::Timer::default(),
@@ -288,9 +291,15 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         video_volume: 1.0,
         video_muted: false,
         oneshots: Vec::new(),
+        backfill: None,
     };
     BRIDGE.with(|cell| *cell.borrow_mut() = Some(bridge));
     apply_now(|b| b.load_graphics_choice(crate::gfx::read_choice(&crate::paths::data_dir())));
+    let ui_scale_labels = crate::ui_scale::CHOICES
+        .iter()
+        .map(|percent| SharedString::from(format!("{percent}%")))
+        .collect::<Vec<_>>();
+    ui.set_ui_scale_labels(ModelRc::new(VecModel::from(ui_scale_labels)));
     let graphics_choices = crate::gfx::available_choices(&crate::gfx::Compiled::from_build());
     ui.set_graphics_labels(ModelRc::new(VecModel::from(
         graphics_choices
@@ -372,6 +381,7 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
         let style = style.to_string();
         defer(move |b| b.handle_style(&style));
     });
+    ui.on_material_changed(|index| defer(move |b| b.handle_material(index)));
     ui.on_notifications_changed(|enabled| defer(move |b| b.handle_notifications(enabled)));
     ui.on_call_silence_repeat_changed(|enabled| {
         defer(move |b| b.handle_call_silence_repeat(enabled))
@@ -388,8 +398,13 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
         defer(move |b| b.decline_silenced_call(&id));
     });
     ui.on_wallpaper_reset(|| defer(|b| b.reset_wallpaper()));
+    ui.global::<crate::Theme>()
+        .on_pick_wallpaper_image(|| defer(|b| b.pick_wallpaper_image()));
+    ui.global::<crate::Theme>()
+        .on_clear_wallpaper_image(|| defer(|b| b.clear_wallpaper_image()));
     ui.on_wallpaper_scale_changed(|scale| defer(move |b| b.handle_wallpaper_scale(scale)));
     ui.on_graphics_renderer_changed(|index| defer(move |b| b.handle_graphics_choice(index)));
+    ui.on_ui_scale_changed(|index| defer(move |b| b.handle_ui_scale(index)));
     ui.on_wallpaper_hex_entered(|fg, hex| {
         let hex = hex.to_string();
         defer(move |b| b.wallpaper_hex_entered(fg, &hex));
@@ -476,10 +491,6 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
     ui.on_open_chat(|jid| {
         let jid = jid.to_string();
         defer(move |b| b.open_dm(&jid, None));
-    });
-    ui.on_chat_hover(|jid| {
-        let jid = jid.to_string();
-        defer(move |b| b.chat_hover(&jid));
     });
     ui.set_app_version(crate::update::current_version().into());
     ui.on_changelog_load(|refresh| {
@@ -973,6 +984,16 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
             b.geom_epoch = b.geom_epoch.wrapping_add(1);
             b.schedule_row_gc();
         });
+    });
+    ui.on_chats_window(|first, count| {
+        defer(move |b| {
+            b.chat_window = (first.max(0) as usize, count.max(1) as usize);
+            b.ensure_avatars();
+        });
+    });
+    ui.on_play_sticker_sound(|id| {
+        let id = id.to_string();
+        defer(move |b| b.play_sticker_sound(&id));
     });
     ui.on_download_media(|id| {
         let id = id.to_string();

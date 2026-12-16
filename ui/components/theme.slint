@@ -61,6 +61,10 @@ export global Theme {
     in-out property <color> wp-custom-bg: #efeae2;
     in-out property <color> wp-custom-fg: #111b2114;
     in-out property <float> wp-scale: 1.0;
+    // A picture of the user's own, shown instead of the doodles.
+    in-out property <image> wp-image;
+    callback pick-wallpaper-image();
+    callback clear-wallpaper-image();
     out property <color> wp-default-bg: dark ? #0b1a20 : #efeae2;
     out property <color> wp-default-fg: dark ? #ffffff10 : #111b2116;
     out property <color> wp-base-bg: wp-custom ? wp-custom-bg : wp-default-bg;
@@ -68,6 +72,8 @@ export global Theme {
     // Translucent in glass so the backdrop still shows through.
     out property <color> wallpaper-bg: glass ? wp-base-bg.with-alpha(dark ? 0.5 : 0.62) : wp-base-bg;
     out property <color> wallpaper-fg: wp-base-fg;
+    // Tooltips float over text, so they stay solid in every style.
+    out property <color> tip-bg: dark ? #233138 : #ffffff;
     out property <color> day-bg: glass ? glass-fill-strong : (dark ? #1b2a33 : #ffffff);
     out property <color> day-border: glass ? (dark ? glass-rim-soft : #1b2d4026) : (dark ? #263741 : #e0e4e7);
     out property <color> conversation-divider: glass ? glass-divider : (dark ? #293b45 : #d5dcd9);

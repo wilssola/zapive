@@ -123,9 +123,9 @@ impl Bridge {
     }
 
     pub fn on_audio_ready(&mut self, id: &str, rate_idx: usize, buffer: crate::audio::AudioBuffer) {
-        if self.audio_buffers.len() > 8 {
-            self.audio_buffers.clear();
-        }
+        // Decoded PCM is tens of megabytes for a long note: keep only the
+        // note being played, at whichever speeds it was rendered.
+        self.audio_buffers.retain(|(held, _), _| held == id);
         let duration = buffer.duration_secs() * RATES[rate_idx];
         if let Some(a) = &mut self.audio
             && a.id == id
@@ -242,7 +242,12 @@ impl Bridge {
     }
 
     pub(super) fn stop_audio(&mut self) {
-        if let Some(a) = self.audio.take()
+        let ended = self.audio.take();
+        // The decoded note was just freed; hand the pages back shortly.
+        if ended.is_some() {
+            self.once(1_500, |b| b.release_idle_memory());
+        }
+        if let Some(a) = ended
             && Some(&a.jid) == self.current_jid.as_ref()
         {
             self.patch_row(&a.id, |row| {
@@ -254,6 +259,8 @@ impl Bridge {
         self.ui.set_mini_audio(false);
         self.ui.set_mini_audio_playing(false);
         self.audio_timer.stop();
+        // Tens of megabytes for a long note; playing it again decodes it again.
+        self.audio_buffers.clear();
     }
 
     // Shows or hides the mini bar depending on where the note lives.

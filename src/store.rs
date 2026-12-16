@@ -372,7 +372,7 @@ mod raw_proto {
     use super::*;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as B64;
-    use whatsapp_rust::waproto::buffa::Message as _;
+    use whatsapp_rust::waproto::protobuf::Message as _;
 
     pub fn serialize<S: serde::Serializer>(
         value: &Option<Arc<wa::Message>>,
@@ -756,9 +756,17 @@ pub struct Store {
     pub search: crate::search::SearchIndex,
     pending_removals: HashSet<(String, String)>,
     pending_merges: Vec<(String, String)>,
+    // Chats whose search rows have to be rebuilt. Reading a whole chat back
+    // takes seconds, so the bridge does it a slice at a time.
+    pub reindex: Vec<String>,
     older_cursors: HashMap<String, (i64, String)>,
     older_exhausted: HashSet<String>,
 }
+
+// What a chat loads when it opens: a screenful and some to spare, so
+// scrolling does not show the gap. More comes as the top gets close.
+const FIRST_PAGE: usize = 30;
+const OLDER_PAGE: usize = 50;
 
 impl Store {
     // Resolves a jid through the LID->PN alias table.
@@ -855,7 +863,8 @@ impl Store {
             self.dirty_jids.remove(from);
         }
         if let Some(name) = self.contacts.get(from).cloned()
-            && !self.contacts.contains_key(into)
+            && (!self.contacts.contains_key(into)
+                || (self.saved_contacts.contains(from) && !self.saved_contacts.contains(into)))
         {
             self.contacts.insert(into.to_string(), name);
         }
@@ -874,7 +883,64 @@ impl Store {
         }
     }
 
+    // The list, header and pickers show our own conversation as "Name (You)".
     pub fn chat_name(&self, jid: &str) -> String {
+        let name = self.known_name(jid);
+        if self.self_jids.contains(jid) || self.self_jids.contains(self.canon(jid)) {
+            format!("{name} ({})", crate::i18n::t("reactions.you"))
+        } else {
+            name
+        }
+    }
+
+    // A name from the address book, tied to both ids the phone knows for that
+    // person: a conversation may be filed under either one.
+    pub fn save_contact(&mut self, jid: &str, name: &str, lid: Option<&str>, pn: Option<&str>) {
+        let jid = normalize_jid(jid);
+        let pn = pn
+            .map(normalize_jid)
+            .filter(|p| p.ends_with("@s.whatsapp.net"));
+        let lid = lid.map(normalize_jid).filter(|l| l.ends_with("@lid"));
+        let pn = pn.or_else(|| jid.ends_with("@s.whatsapp.net").then(|| jid.clone()));
+        let lid = lid.or_else(|| jid.ends_with("@lid").then(|| jid.clone()));
+        if let (Some(lid), Some(pn)) = (lid, pn) {
+            self.learn_alias(&lid, &pn);
+        }
+        self.upsert_contact(&jid, Some(name), None);
+    }
+
+    // Phone-number lids still waiting to be matched to a number.
+    pub fn unmatched_lids(&self) -> Vec<String> {
+        // Saved contacts too: one saved under its lid is invisible to a
+        // conversation filed under the number.
+        let mut lids: Vec<String> = self
+            .chats
+            .keys()
+            .chain(self.saved_contacts.iter())
+            .filter(|jid| jid.ends_with("@lid") && self.canon(jid) == jid.as_str())
+            .cloned()
+            .collect();
+        lids.sort();
+        lids.dedup();
+        lids
+    }
+
+    // Group senders and quoted authors of a loaded chat that are known only
+    // by their lid, so their saved name cannot be found yet.
+    pub fn unmatched_authors(&self, jid: &str) -> Vec<String> {
+        let mut lids: Vec<String> = self
+            .messages_for(jid)
+            .iter()
+            .flat_map(|m| [&m.sender_jid, &m.quote_author])
+            .map(|author| normalize_jid(author))
+            .filter(|jid| jid.ends_with("@lid") && self.canon(jid) == jid.as_str())
+            .collect();
+        lids.sort();
+        lids.dedup();
+        lids
+    }
+
+    fn known_name(&self, jid: &str) -> String {
         // Names are stored under the canonical jid; rows written before an
         // alias was learned may still sit under the raw one.
         let canon = self.canon(jid);
@@ -1203,7 +1269,7 @@ impl Store {
                 return false;
             }
             self.search.remove_chat(&jid);
-            self.index_from_vault(vault, &jid);
+            self.reindex.push(jid.clone());
         }
         if let Some(list) = self.messages.get_mut(&jid) {
             let gone: Vec<String> = list
@@ -1400,7 +1466,10 @@ impl Store {
             eprintln!("[store] hydrate {jid} failed: {e}");
             return;
         }
-        let disk = match vault.history_page(&jid, None, 100) {
+        // Enough to reach the oldest unread one, within reason.
+        let unread = self.chats.get(&jid).map_or(0, |meta| meta.unread) as usize;
+        let first_page = (unread + 10).clamp(FIRST_PAGE, 100);
+        let disk = match vault.history_page(&jid, None, first_page) {
             Ok(disk) => disk,
             Err(e) => {
                 eprintln!("[store] hydrate {jid} failed: {e}");
@@ -1411,7 +1480,7 @@ impl Store {
             self.older_cursors
                 .insert(jid.clone(), (first.timestamp, first.id.clone()));
         }
-        if disk.len() < 100 {
+        if disk.len() < first_page {
             self.older_exhausted.insert(jid.clone());
         }
         self.messages.remove(&jid);
@@ -1496,7 +1565,7 @@ impl Store {
             .older_cursors
             .get(&jid)
             .map(|(ts, id)| (*ts, id.as_str()));
-        let page = match vault.history_page(&jid, cursor, 100) {
+        let page = match vault.history_page(&jid, cursor, OLDER_PAGE) {
             Ok(page) => page,
             Err(e) => {
                 eprintln!("[store] load_older {jid} failed: {e}");
@@ -1507,12 +1576,18 @@ impl Store {
             self.older_cursors
                 .insert(jid.clone(), (first.timestamp, first.id.clone()));
         }
-        if page.len() < 100 {
+        if page.len() < OLDER_PAGE {
             self.older_exhausted.insert(jid.clone());
         }
         let found = !page.is_empty();
         self.merge_page(&jid, page);
         found
+    }
+
+    // For the few readers that need more than a screenful.
+    pub fn hydrate_at_least(&mut self, vault: &Vault, jid: &str, count: usize) {
+        self.hydrate(vault, jid);
+        while self.messages_for(jid).len() < count && self.load_older(vault, jid) {}
     }
 
     pub fn hydrate_id(&mut self, vault: &Vault, jid: &str, id: &str) -> bool {
@@ -1797,6 +1872,29 @@ impl Store {
             .collect();
         list.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.id.cmp(&a.id)));
         list
+    }
+
+    // The newest starred messages of every chat. Cold chats are opened one at
+    // a time and dropped again, so listing them never loads all history.
+    pub fn collect_starred(&mut self, vault: &Vault, limit: usize) -> Vec<StoredMessage> {
+        let jids: HashSet<String> = self
+            .chats
+            .keys()
+            .chain(self.messages.keys())
+            .map(|jid| self.canon_owned(jid))
+            .collect();
+        let mut found: Vec<StoredMessage> = Vec::new();
+        for jid in jids {
+            let cold = !self.hydrated.contains(&jid) && !self.messages.contains_key(&jid);
+            self.hydrate(vault, &jid);
+            found.extend(self.starred_messages(Some(&jid)).into_iter().cloned());
+            found.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.id.cmp(&a.id)));
+            found.truncate(limit);
+            if cold {
+                self.evict(&jid);
+            }
+        }
+        found
     }
 
     pub fn set_starred(&mut self, jid: &str, id: &str, starred: bool) -> bool {
@@ -2104,7 +2202,11 @@ impl Store {
             .collect();
         let clears: Vec<String> = self.deleted_jids.iter().cloned().collect();
         let removals: Vec<(String, String)> = self.pending_removals.iter().cloned().collect();
+        let commit = std::time::Instant::now();
         vault.history_commit(&messages, &clears, &removals, &self.pending_merges)?;
+        let commit = commit.elapsed();
+        let indexing = std::time::Instant::now();
+        let merged = self.pending_merges.len();
         let mut live_by_jid: HashMap<String, Vec<StoredMessage>> = HashMap::new();
         for message in messages {
             if message.deleted {
@@ -2121,7 +2223,14 @@ impl Store {
         }
         for (from, into) in std::mem::take(&mut self.pending_merges) {
             self.search.remove_chat(&from);
-            self.index_from_vault(vault, &into);
+            self.reindex.push(into);
+        }
+        if (commit + indexing.elapsed()).as_millis() >= 100 {
+            log::info!(
+                "[save] commit {} ms, search {} ms, {merged} merged chats",
+                commit.as_millis(),
+                indexing.elapsed().as_millis()
+            );
         }
         self.deleted_jids.clear();
         self.pending_removals.clear();
@@ -2141,7 +2250,16 @@ impl Store {
     }
 
     pub fn save_checked(&mut self, vault: &Vault) -> Result<(), String> {
+        let started = std::time::Instant::now();
+        let chats = self.dirty_jids.len();
+        let messages: usize = self
+            .dirty_jids
+            .iter()
+            .filter_map(|jid| self.messages.get(jid))
+            .map(Vec::len)
+            .sum();
         self.flush_history(vault)?;
+        let history = started.elapsed();
         vault.set_checked("store:chats", &to_json(&self.chats))?;
         vault.set_checked("store:drafts", &to_json(&self.drafts))?;
         vault.set_checked("store:contacts", &to_json(&self.contacts))?;
@@ -2178,6 +2296,14 @@ impl Store {
         }
         self.flush_history(vault)?;
         self.search.save_to(vault);
+        // Counts and times only: nothing about who or what.
+        if started.elapsed().as_millis() >= 100 {
+            log::info!(
+                "[save] history {} ms ({messages} messages of {chats} chats), all {} ms",
+                history.as_millis(),
+                started.elapsed().as_millis()
+            );
+        }
         Ok(())
     }
 
@@ -2203,29 +2329,30 @@ impl Store {
         }
     }
 
-    pub fn index_from_vault(&mut self, vault: &Vault, jid: &str) {
+    // Indexes the `size` messages before `cursor`. Returns where to go on
+    // from, or None once the whole chat is in the index.
+    pub fn index_page(
+        &mut self,
+        vault: &Vault,
+        jid: &str,
+        cursor: Option<&(i64, String)>,
+        size: usize,
+    ) -> Result<Option<(i64, String)>, String> {
         let jid = self.canon_owned(jid);
-        let mut cursor: Option<(i64, String)> = None;
-        loop {
-            let Ok(page) = vault.history_page(
-                &jid,
-                cursor.as_ref().map(|(ts, id)| (*ts, id.as_str())),
-                100,
-            ) else {
-                return;
-            };
-            let live: Vec<StoredMessage> = page
-                .iter()
-                .filter(|m| !self.pending_removals.contains(&(jid.clone(), m.id.clone())))
-                .cloned()
-                .collect();
-            self.search.add_all(&jid, &live);
-            if page.len() < 100 {
-                break;
+        let page = vault.history_page(&jid, cursor.map(|(ts, id)| (*ts, id.as_str())), size)?;
+        let live: Vec<StoredMessage> = page
+            .iter()
+            .filter(|m| !self.pending_removals.contains(&(jid.clone(), m.id.clone())))
+            .cloned()
+            .collect();
+        self.search.add_all(&jid, &live);
+        match page.first() {
+            Some(first) if page.len() >= size => Ok(Some((first.timestamp, first.id.clone()))),
+            _ => {
+                self.search.mark_complete(&jid);
+                Ok(None)
             }
-            cursor = page.first().map(|m| (m.timestamp, m.id.clone()));
         }
-        self.search.mark_complete(&jid);
     }
 
     pub fn load_from(&mut self, vault: &Vault) {
@@ -2252,10 +2379,16 @@ impl Store {
         }
         if let Some(v) = read(vault, "store:aliases") {
             self.aliases = v;
+            // Only aliases that still own stored messages have work left:
+            // queueing every known one re-read and re-indexed the whole
+            // history of those chats on each launch.
+            let stored: HashSet<String> = vault.keys("store:msgs:").into_iter().collect();
             self.pending_merges.extend(
                 self.aliases
                     .iter()
-                    .filter(|(from, into)| from != into)
+                    .filter(|(from, into)| {
+                        from != into && stored.contains(&format!("store:msgs:{from}"))
+                    })
                     .map(|(from, into)| (from.clone(), into.clone())),
             );
         }
@@ -2460,6 +2593,47 @@ pub fn compute_preview(stored: &StoredMessage, store: &Store) -> String {
 mod tests {
     use super::*;
 
+    // History already on disk holds protobuf bytes written by earlier builds.
+    #[test]
+    fn only_aliases_with_stored_history_are_merged_again_on_load() {
+        let path = std::env::temp_dir().join(format!("zapive-alias-{}.db", std::process::id()));
+        crate::paths::remove_db(&path);
+        let mut vault = Vault::open_at(&path.to_string_lossy()).unwrap();
+        vault.open().unwrap();
+        let aliases = HashMap::from([
+            ("merged@lid".to_string(), "done".to_string()),
+            ("waiting@lid".to_string(), "todo".to_string()),
+        ]);
+        vault
+            .set_checked("store:aliases", &to_json(&aliases))
+            .unwrap();
+        vault
+            .history_commit(&[history_message("waiting@lid", 1)], &[], &[], &[])
+            .unwrap();
+
+        let mut store = Store::default();
+        store.load_from(&vault);
+
+        assert_eq!(
+            store.pending_merges,
+            vec![("waiting@lid".to_string(), "todo".to_string())]
+        );
+        drop(vault);
+        crate::paths::remove_db(&path);
+    }
+
+    #[test]
+    fn a_stored_raw_message_still_decodes() {
+        // Message { conversation: "hi" }: field 1, two bytes.
+        let saved = r#"{"id":"1","jid":"a@g.us","kind":"text","text":"hi",
+            "from_me":false,"sender":"Ana","timestamp":1,"raw":"CgJoaQ=="}"#;
+        let message: StoredMessage = serde_json::from_str(saved).unwrap();
+        let raw = message.raw.as_ref().expect("raw message");
+        assert_eq!(raw.conversation.as_deref(), Some("hi"));
+        let written = serde_json::to_value(&message).unwrap();
+        assert_eq!(written["raw"], "CgJoaQ==");
+    }
+
     fn history_message(jid: &str, n: i64) -> StoredMessage {
         let mut message = crate::wa_map::system_message(
             jid,
@@ -2474,26 +2648,23 @@ mod tests {
     fn reply_original() -> StoredMessage {
         use wa::message::{ButtonsMessage, buttons_message};
         let mut message = text_msg("reply@g.us", "original", "Choose");
-        message.raw = Some(Arc::new(wa::Message {
-            buttons_message: Some(ButtonsMessage {
+        message.raw = Some(Arc::new(pb!(wa::Message {
+            buttons_message: Some(pb!(ButtonsMessage {
                 content_text: Some("Choose".into()),
                 buttons: ["first", "second"]
                     .iter()
-                    .map(|id| buttons_message::Button {
+                    .map(|id| pb!(buttons_message::Button {
                         button_id: Some((*id).into()),
-                        button_text: Some(buttons_message::button::ButtonText {
+                        button_text: Some(pb!(buttons_message::button::ButtonText {
                             display_text: Some((*id).into()),
-                        })
+                        }))
                         .into(),
                         r#type: Some(buttons_message::button::Type::Response),
-                        ..Default::default()
-                    })
+                    }))
                     .collect(),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        }));
+        })));
         message
     }
 
@@ -2728,6 +2899,33 @@ mod tests {
     }
 
     #[test]
+    fn listing_starred_messages_leaves_cold_chats_unloaded() {
+        let path = std::env::temp_dir().join(format!("zapive_starred_{}.db", std::process::id()));
+        crate::paths::remove_db(&path);
+        let mut vault = Vault::open_at(&path.to_string_lossy()).unwrap();
+        vault.open().unwrap();
+        let mut store = Store::default();
+        for (chat, n) in [("a", 1), ("b", 2), ("b", 3)] {
+            let mut m = history_message(chat, n);
+            m.starred = n != 2;
+            store.starred_ids.extend(m.starred.then(|| m.id.clone()));
+            store.upsert_chat(chat, None, m.timestamp, None, None, None);
+            store.add_message(m);
+        }
+        store.save_checked(&vault).unwrap();
+        store.evict("a");
+        store.evict("b");
+
+        let found = store.collect_starred(&vault, 10);
+
+        let ids: Vec<&str> = found.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["00003", "00001"]);
+        assert!(store.hydrated.is_empty() && store.total_messages() == 0);
+        drop(vault);
+        crate::paths::remove_db(&path);
+    }
+
+    #[test]
     fn hydrate_id_still_flushes_when_a_clear_is_queued() {
         let path =
             std::env::temp_dir().join(format!("zapive_hydrate_clear_{}.db", std::process::id()));
@@ -2788,6 +2986,79 @@ mod tests {
         assert!(!store.chats["111@g.us"].is_muted());
         store.set_muted("status@broadcast", -1);
         assert!(!store.chats.contains_key("status@broadcast"));
+    }
+
+    #[test]
+    fn a_saved_name_reaches_the_conversation_filed_under_the_other_id() {
+        let (pn, lid) = ("5511900000000@s.whatsapp.net", "111@lid");
+        let mut store = Store::default();
+        store.upsert_chat(lid, None, 1, None, None, None);
+        store.push_names.insert(lid.into(), "apelido".into());
+        assert_eq!(store.unmatched_lids(), [lid]);
+
+        store.save_contact(pn, "Maria Trabalho", Some(lid), None);
+
+        assert_eq!(store.chat_name(lid), "Maria Trabalho");
+        assert_eq!(store.chat_name(pn), "Maria Trabalho");
+        assert!(store.unmatched_lids().is_empty());
+    }
+
+    #[test]
+    fn a_quoted_author_known_only_by_lid_is_looked_up_and_then_named() {
+        let (pn, lid) = ("5511900000000@s.whatsapp.net", "111@lid");
+        let mut store = Store::default();
+        let mut reply = text_msg("g@g.us", "1", "resposta");
+        reply.quote_author = lid.into();
+        store.add_message(reply);
+        store.upsert_contact(pn, Some("Ana"), None);
+        assert_eq!(store.unmatched_authors("g@g.us"), [lid]);
+
+        store.learn_alias(lid, pn);
+
+        assert_eq!(store.chat_name(lid), "Ana");
+        assert!(store.unmatched_authors("g@g.us").is_empty());
+    }
+
+    #[test]
+    fn a_pin_on_the_lid_joins_the_conversation_that_has_the_history() {
+        let (pn, lid) = ("5511900000000@s.whatsapp.net", "111@lid");
+        let mut store = Store::default();
+        store.add_message(text_msg(pn, "1", "oi"));
+        store.upsert_chat(lid, None, 0, None, Some(5), None);
+        assert_eq!(store.unmatched_lids(), [lid]);
+
+        store.learn_alias(lid, pn);
+
+        assert!(!store.chats.contains_key(lid));
+        assert_eq!(store.chats[pn].pinned, 5);
+        assert_eq!(store.messages_for(pn).len(), 1);
+    }
+
+    #[test]
+    fn our_own_conversation_is_marked_as_you() {
+        let me = "5511900000000@s.whatsapp.net";
+        let mut store = Store::default();
+        store.upsert_contact(me, Some("Ana"), None);
+        store.set_self(&[me]);
+        let you = crate::i18n::t("reactions.you");
+        assert_eq!(store.chat_name(me), format!("Ana ({you})"));
+        assert_eq!(
+            store.chat_name("5511900000001@s.whatsapp.net"),
+            "+5511900000001"
+        );
+    }
+
+    #[test]
+    fn a_contact_saved_under_its_lid_names_the_number_once_matched() {
+        let (pn, lid) = ("5511900000000@s.whatsapp.net", "222@lid");
+        let mut store = Store::default();
+        store.push_names.insert(pn.into(), "Perfil".into());
+        store.upsert_chat(pn, None, 0, None, None, None);
+        store.contacts.insert(pn.into(), "Antigo".into());
+        store.save_contact(lid, "Salvo", None, None);
+        assert_eq!(store.unmatched_lids(), vec![lid.to_string()]);
+        store.learn_alias(lid, pn);
+        assert_eq!(store.chat_name(pn), "Salvo");
     }
 
     #[test]
@@ -2928,7 +3199,9 @@ mod tests {
             vault.open().unwrap();
             let mut store = Store::default();
             store.hydrate(&vault, "chat");
-            assert_eq!(store.messages_for("chat").len(), 100);
+            assert_eq!(store.messages_for("chat").len(), FIRST_PAGE);
+            store.hydrate_at_least(&vault, "chat", 100);
+            assert!(store.messages_for("chat").len() >= 100);
             assert!(store.hydrate_id(&vault, "chat", "00001"));
             assert!(store.mark_deleted("chat", "00001"));
             assert!(store.remove_messages("chat", &["00002".into()]));
@@ -3054,6 +3327,37 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_is_indexed_a_slice_at_a_time() {
+        let search_path =
+            std::env::temp_dir().join(format!("zapive_slices_search_{}.db", std::process::id()));
+        crate::paths::remove_db(&search_path);
+        let mut vault = Vault::open_at(":memory:").unwrap();
+        vault.open().unwrap();
+        let rows: Vec<_> = (1..=60)
+            .map(|n| {
+                let mut m = history_message("chat", n);
+                m.text = format!("reuniao {n}");
+                m
+            })
+            .collect();
+        vault.history_commit(&rows, &[], &[], &[]).unwrap();
+        let mut store = Store::default();
+        store.search.open_at(&vault, &search_path);
+        let mut cursor = store.index_page(&vault, "chat", None, 25).unwrap();
+        assert_eq!(store.search.search("reuniao", None, 1000).len(), 25);
+        assert!(!store.search.has_chat("chat"));
+        let mut slices = 1;
+        while let Some(at) = cursor {
+            cursor = store.index_page(&vault, "chat", Some(&at), 25).unwrap();
+            slices += 1;
+        }
+        assert_eq!(slices, 3);
+        assert_eq!(store.search.search("reuniao", None, 1000).len(), 60);
+        assert!(store.search.has_chat("chat"));
+        crate::paths::remove_db(&search_path);
+    }
+
+    #[test]
     fn durable_history_pending_removals_filter_merges_and_resident_flush() {
         let mut vault = Vault::open_at(":memory:").unwrap();
         vault.open().unwrap();
@@ -3109,7 +3413,7 @@ mod tests {
         assert!(vault.get("store:msgs:broken").is_some());
         let mut store = Store::default();
         store.hydrate(&vault, "chat");
-        assert_eq!(store.messages_for("chat").len(), 100);
+        assert_eq!(store.messages_for("chat").len(), FIRST_PAGE);
         assert!(vault.get("store:msgs:chat").is_none());
         assert_eq!(vault.history_page("chat", None, 1000).unwrap().len(), 610);
         vault
@@ -3591,15 +3895,13 @@ mod tests {
     }
 
     fn audio_message(ptt: Option<bool>) -> StoredMessage {
-        let raw = wa::Message {
-            audio_message: wa::message::AudioMessage {
-                ptt,
+        let raw = pb!(wa::Message {
+            audio_message: pb!(wa::message::AudioMessage {
+                ptt: ptt,
                 seconds: Some(65),
-                ..Default::default()
-            }
+            })
             .into(),
-            ..Default::default()
-        };
+        });
         let mut stored =
             crate::wa_map::system_message("123@s.whatsapp.net", "audio", 100, String::new());
         stored.kind = MessageKind::Audio;
@@ -3627,15 +3929,13 @@ mod tests {
             message.mimetype = mime.into();
             assert!(!message.is_audio());
         }
-        message.raw = Some(Arc::new(wa::Message {
-            document_message: wa::message::DocumentMessage {
+        message.raw = Some(Arc::new(pb!(wa::Message {
+            document_message: pb!(wa::message::DocumentMessage {
                 mimetype: Some("audio/x-unrecognized".into()),
                 file_name: Some("recording".into()),
-                ..Default::default()
-            }
+            })
             .into(),
-            ..Default::default()
-        }));
+        })));
         assert!(message.is_audio());
         assert!(message.audio_format(None).is_empty());
         assert_eq!(message.audio_filename(None), "recording");
@@ -3746,16 +4046,14 @@ mod tests {
         message.mimetype = "audio/opus".into();
         assert_eq!(message.audio_format(None), "OPUS");
         message.kind = MessageKind::Doc;
-        message.raw = Some(Arc::new(wa::Message {
-            document_message: wa::message::DocumentMessage {
+        message.raw = Some(Arc::new(pb!(wa::Message {
+            document_message: pb!(wa::message::DocumentMessage {
                 mimetype: Some("audio/ogg".into()),
                 file_name: Some("original.opus".into()),
                 file_length: Some(204 * 1024),
-                ..Default::default()
-            }
+            })
             .into(),
-            ..Default::default()
-        }));
+        })));
         assert_eq!(message.audio_filename(None), "original.opus");
         assert_eq!(message.audio_format(None), "OPUS");
         assert_eq!(
@@ -3805,15 +4103,13 @@ mod tests {
         );
         assert_eq!(stored.audio_filename(None), t("audio.fallback_name"));
         stored.kind = MessageKind::Doc;
-        stored.raw = Some(Arc::new(wa::Message {
-            document_message: wa::message::DocumentMessage {
+        stored.raw = Some(Arc::new(pb!(wa::Message {
+            document_message: pb!(wa::message::DocumentMessage {
                 mimetype: Some("audio/mpeg".into()),
                 file_name: Some("received.mp3".into()),
-                ..Default::default()
-            }
+            })
             .into(),
-            ..Default::default()
-        }));
+        })));
         assert_eq!(stored.audio_filename(None), "received.mp3");
         assert_eq!(stored.audio_filename(Some("")), "received.mp3");
     }

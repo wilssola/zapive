@@ -1071,6 +1071,12 @@ msgstr "A vinculação por número de telefone não está disponível para esta 
 msgid "pairing.qr_expired"
 msgstr "O código QR expirou antes de ser lido. Reinicie o Zapive para gerar um novo."
 
+msgid "pairing.rejected"
+msgstr "O WhatsApp não conseguiu concluir a vinculação deste aparelho. Leia um novo código QR ou peça um novo código de emparelhamento."
+
+msgid "pairing.multidevice_required"
+msgstr "Seu celular leu o código sem suporte a vários aparelhos. Atualize o WhatsApp no celular e tente de novo."
+
 msgid "pairing.outdated"
 msgstr "Esta versão do Zapive está desatualizada para o WhatsApp. Atualize o Zapive e tente de novo."
 
@@ -1487,6 +1493,12 @@ msgstr "Não foi possível conectar"
 
 msgid "alert.offline_body"
 msgstr "O Zapive tentou reconectar várias vezes sem sucesso. Verifique a conexão e tente de novo."
+
+msgid "alert.ban_title"
+msgstr "Conta bloqueada temporariamente"
+
+msgid "alert.ban_body"
+msgstr "O WhatsApp bloqueou temporariamente esta conta. Tente de novo em cerca de {0} h."
 
 msgid "alert.retry"
 msgstr "Tentar de novo"
@@ -2344,6 +2356,9 @@ msgstr "Ir para a mensagem citada"
 msgid "accessibility.open_video"
 msgstr "Reproduzir vídeo"
 
+msgid "accessibility.play_sticker_sound"
+msgstr "Tocar o som da figurinha"
+
 msgid "accessibility.open_image"
 msgstr "Abrir imagem"
 
@@ -2415,6 +2430,24 @@ msgstr "OpenGL"
 
 msgid "settings.graphics.software"
 msgstr "Software"
+
+msgid "settings.graphics.femtovg"
+msgstr "FemtoVG"
+
+msgid "settings.graphics.vello"
+msgstr "Vello"
+
+msgid "settings.graphics.femtovg_wgpu"
+msgstr "FemtoVG WGPU"
+
+msgid "settings.ui_scale.title"
+msgstr "Tamanho da interface"
+
+msgid "settings.ui_scale.description"
+msgstr "Amplia o texto e os controles. Aplicado quando o Zapive inicia."
+
+msgid "settings.ui_scale.restart"
+msgstr "Reinicie o Zapive para aplicar o novo tamanho da interface."
 
 msgid "settings.wallpaper.scale"
 msgstr "Escala do fundo"
@@ -2492,3 +2525,39 @@ msgstr "Ouvir gravação"
 
 msgid "accessibility.stop_preview"
 msgstr "Parar de ouvir"
+
+msgid "settings.wallpaper.picture"
+msgstr "Imagem própria"
+
+msgid "settings.wallpaper.picture_choose"
+msgstr "Escolher"
+
+msgid "settings.wallpaper.picture_remove"
+msgstr "Remover"
+
+msgid "settings.wallpaper.picture_failed"
+msgstr "Não foi possível usar essa imagem."
+
+msgid "settings.restart.title"
+msgstr "Reiniciar o Zapive?"
+
+msgid "settings.restart.body"
+msgstr "Esta alteração só vale depois de reiniciar."
+
+msgid "settings.restart.later"
+msgstr "Depois"
+
+msgid "settings.restart.now"
+msgstr "Reiniciar agora"
+
+msgid "privacy.hidden"
+msgstr "Oculto"
+
+msgid "settings.appearance.material"
+msgstr "Material da janela"
+
+msgid "settings.appearance.material.description"
+msgstr "O efeito do sistema por trás do estilo vidro."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automático"

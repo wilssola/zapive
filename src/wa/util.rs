@@ -1,5 +1,27 @@
 // Small helpers shared by the executor and the pump.
 use super::*;
+use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+
+// Channel metadata carries a server path ("/v/..."), not a whole address.
+pub(super) fn picture_link(path: &str) -> String {
+    if path.starts_with('/') {
+        format!("https://pps.whatsapp.net{path}")
+    } else {
+        path.to_string()
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    #[test]
+    fn a_channel_picture_path_becomes_a_link() {
+        assert_eq!(
+            super::picture_link("/v/t61/pic.jpg?x=1"),
+            "https://pps.whatsapp.net/v/t61/pic.jpg?x=1"
+        );
+        assert_eq!(super::picture_link("https://a.b/c"), "https://a.b/c");
+    }
+}
 
 // Where a jid's full-size picture can be fetched from. Channels answer
 // through their metadata, groups through the group picture query when
@@ -11,18 +33,29 @@ pub(super) async fn picture_url(
 ) -> Result<Option<String>, ()> {
     if jid.to_string().ends_with("@newsletter") {
         return match client.newsletter().get_metadata(jid).await {
-            Ok(meta) => Ok(meta.picture_url.clone().or(meta.preview_url.clone())),
+            Ok(meta) => Ok(meta
+                .picture_url
+                .as_deref()
+                .or(meta.preview_url.as_deref())
+                .map(picture_link)),
             Err(_) => Err(()),
         };
     }
     let is_group = jid.to_string().ends_with("@g.us");
-    match client.contacts().get_profile_picture(jid, false).await {
-        Ok(Some(pic)) => return Ok(Some(pic.url.clone())),
+    let request =
+        ProfilePictureRequest::new(ProfilePictureTarget::Contact(jid), ProfilePictureType::Full);
+    match client
+        .pictures()
+        .lookup(request)
+        .await
+        .map(|found| found.into_found())
+    {
+        Ok(Some(pic)) => return Ok(Some(pic.url)),
         Ok(None) if !is_group => return Ok(None),
         Err(_) if !is_group => return Err(()),
         _ => {}
     }
-    use whatsapp_rust::features::PictureType;
+    use whatsapp_rust::PictureType;
     match client
         .groups()
         .get_profile_pictures(vec![jid.clone()], PictureType::Image)
@@ -56,14 +89,13 @@ pub(super) fn make_jpeg_thumb(data: &[u8]) -> Option<Vec<u8>> {
 
 // A view-once wrapper around any content message.
 pub(super) fn wrap_view_once(inner: wa::Message) -> wa::Message {
-    use whatsapp_rust::waproto::buffa::MessageField;
-    let wrapper = wa::message::FutureProofMessage {
+    use whatsapp_rust::waproto::protobuf::MessageField;
+    let wrapper = pb!(wa::message::FutureProofMessage {
         message: MessageField::some(inner),
-    };
-    wa::Message {
+    });
+    pb!(wa::Message {
         view_once_message_v2: MessageField::some(wrapper),
-        ..Default::default()
-    }
+    })
 }
 
 pub(super) fn format_pair_code(code: &str) -> String {
@@ -94,9 +126,10 @@ pub(super) fn range_cutoff(last: Option<i64>, last_system: Option<i64>) -> Optio
 pub(super) fn cleared_range(
     newest: i64,
 ) -> Option<whatsapp_rust::features::SyncActionMessageRange> {
-    (newest > 0).then(|| whatsapp_rust::features::SyncActionMessageRange {
-        last_message_timestamp: Some(newest),
-        ..Default::default()
+    (newest > 0).then(|| {
+        pb!(whatsapp_rust::features::SyncActionMessageRange {
+            last_message_timestamp: Some(newest),
+        })
     })
 }
 
@@ -129,10 +162,9 @@ mod tests {
 
     #[test]
     fn view_once_wrapper_preserves_inner_content() {
-        let wrapped = wrap_view_once(wa::Message {
+        let wrapped = wrap_view_once(pb!(wa::Message {
             conversation: Some("secret".into()),
-            ..Default::default()
-        });
+        }));
         assert!(wrapped.conversation.is_none());
         let inner = wrapped
             .view_once_message_v2

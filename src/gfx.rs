@@ -7,15 +7,21 @@ pub enum GfxChoice {
     Skia,
     OpenGl,
     Software,
+    FemtoVg,
+    FemtoVgWgpu,
+    Vello,
 }
 
 impl GfxChoice {
-    pub const ALL: [GfxChoice; 5] = [
+    pub const ALL: [GfxChoice; 8] = [
         GfxChoice::Auto,
         GfxChoice::Wgpu,
         GfxChoice::Skia,
         GfxChoice::OpenGl,
         GfxChoice::Software,
+        GfxChoice::FemtoVg,
+        GfxChoice::FemtoVgWgpu,
+        GfxChoice::Vello,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -25,6 +31,9 @@ impl GfxChoice {
             Self::Skia => "skia",
             Self::OpenGl => "opengl",
             Self::Software => "software",
+            Self::FemtoVg => "femtovg",
+            Self::FemtoVgWgpu => "femtovg-wgpu",
+            Self::Vello => "vello",
         }
     }
 
@@ -35,6 +44,9 @@ impl GfxChoice {
             "skia" => Some(Self::Skia),
             "opengl" => Some(Self::OpenGl),
             "software" => Some(Self::Software),
+            "femtovg" => Some(Self::FemtoVg),
+            "femtovg-wgpu" => Some(Self::FemtoVgWgpu),
+            "vello" => Some(Self::Vello),
             _ => None,
         }
     }
@@ -47,6 +59,9 @@ pub struct Compiled {
     pub skia_wgpu: bool,
     pub skia_software: bool,
     pub software: bool,
+    pub femtovg: bool,
+    pub femtovg_wgpu: bool,
+    pub vello: bool,
 }
 
 impl Compiled {
@@ -61,6 +76,9 @@ impl Compiled {
             skia_wgpu: true,
             skia_software: true,
             software: true,
+            femtovg: true,
+            femtovg_wgpu: true,
+            vello: true,
         }
     }
 
@@ -72,17 +90,23 @@ impl Compiled {
             skia_wgpu: false,
             skia_software: true,
             software: false,
+            femtovg: false,
+            femtovg_wgpu: false,
+            vello: false,
         }
     }
 }
 
 #[cfg(test)]
-pub const VALID_RENDERER_NAMES: [&str; 5] = [
+pub const VALID_RENDERER_NAMES: [&str; 8] = [
     "skia",
     "skia-opengl",
     "skia-wgpu",
     "skia-software",
     "software",
+    "femtovg",
+    "femtovg-wgpu",
+    "vello",
 ];
 
 pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
@@ -94,6 +118,9 @@ pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
             GfxChoice::Skia => compiled.skia,
             GfxChoice::OpenGl => compiled.skia_opengl,
             GfxChoice::Software => compiled.software,
+            GfxChoice::FemtoVg => compiled.femtovg,
+            GfxChoice::FemtoVgWgpu => compiled.femtovg_wgpu,
+            GfxChoice::Vello => compiled.vello,
         })
         .collect()
 }
@@ -111,11 +138,17 @@ pub type Attempt = Option<&'static str>;
 pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
     let choice = effective_choice(choice, compiled);
     let first = match choice {
+        // A GPU surface loads the display driver into the process: on the
+        // machines measured it cost more memory than the rest of the UI.
+        GfxChoice::Auto if compiled.skia_software => Some("skia-software"),
         GfxChoice::Auto => None,
         GfxChoice::Wgpu => Some("skia-wgpu"),
         GfxChoice::Skia => Some("skia"),
         GfxChoice::OpenGl => Some("skia-opengl"),
         GfxChoice::Software => Some("software"),
+        GfxChoice::FemtoVg => Some("femtovg"),
+        GfxChoice::FemtoVgWgpu => Some("femtovg-wgpu"),
+        GfxChoice::Vello => Some("vello"),
     };
     let mut chain = vec![first];
     for candidate in [Some("skia-software"), Some("software")] {
@@ -242,6 +275,9 @@ pub fn label_key(choice: GfxChoice) -> &'static str {
         GfxChoice::Skia => "settings.graphics.skia",
         GfxChoice::OpenGl => "settings.graphics.opengl",
         GfxChoice::Software => "settings.graphics.software",
+        GfxChoice::FemtoVg => "settings.graphics.femtovg",
+        GfxChoice::FemtoVgWgpu => "settings.graphics.femtovg_wgpu",
+        GfxChoice::Vello => "settings.graphics.vello",
     }
 }
 
@@ -266,6 +302,9 @@ pub fn choice_for_attempt(attempt: Attempt) -> GfxChoice {
         Some("skia-wgpu") => GfxChoice::Wgpu,
         Some("skia") => GfxChoice::Skia,
         Some("skia-opengl") => GfxChoice::OpenGl,
+        Some("femtovg") => GfxChoice::FemtoVg,
+        Some("femtovg-wgpu") => GfxChoice::FemtoVgWgpu,
+        Some("vello") => GfxChoice::Vello,
         Some(_) => GfxChoice::Software,
     }
 }
@@ -323,8 +362,8 @@ mod tests {
             " ",
             "directx",
             "skia-wgpu",
-            "vello",
-            "femtovg",
+            "cairo",
+            "femtovg-gl",
             "1",
             "skia\0",
             "\u{1F4A5}",
@@ -362,7 +401,7 @@ mod tests {
             "{",
             r#"{"renderer":"#,
             r#"{"renderer":"directx"}"#,
-            r#"{"renderer":"vello"}"#,
+            r#"{"renderer":"cairo"}"#,
             r#"{"renderer":42}"#,
             r#"{"other":"skia"}"#,
             "[]",
@@ -390,7 +429,10 @@ mod tests {
                 GfxChoice::Wgpu,
                 GfxChoice::Skia,
                 GfxChoice::OpenGl,
-                GfxChoice::Software
+                GfxChoice::Software,
+                GfxChoice::FemtoVg,
+                GfxChoice::FemtoVgWgpu,
+                GfxChoice::Vello
             ]
         );
     }
@@ -406,7 +448,14 @@ mod tests {
         no_gpu.skia_opengl = false;
         assert_eq!(
             available_choices(&no_gpu),
-            vec![GfxChoice::Auto, GfxChoice::Skia, GfxChoice::Software]
+            vec![
+                GfxChoice::Auto,
+                GfxChoice::Skia,
+                GfxChoice::Software,
+                GfxChoice::FemtoVg,
+                GfxChoice::FemtoVgWgpu,
+                GfxChoice::Vello
+            ]
         );
     }
 
@@ -428,16 +477,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_never_names_a_renderer_first_so_slint_and_slint_backend_decide() {
+    fn auto_prefers_skia_software_to_keep_the_gpu_driver_unloaded() {
         let all = Compiled::everything();
-        assert_eq!(attempts(GfxChoice::Auto, &all)[0], None);
         assert_eq!(
             attempts(GfxChoice::Auto, &all),
-            vec![None, Some("skia-software"), Some("software")]
+            vec![Some("skia-software"), Some("software")]
         );
         assert_eq!(
             attempts(GfxChoice::Auto, &Compiled::skia_software_only()),
-            vec![None, Some("skia-software")]
+            vec![Some("skia-software")]
         );
     }
 

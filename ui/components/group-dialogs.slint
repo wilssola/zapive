@@ -7,6 +7,7 @@ import { ModalLayer } from "modal.slint";
 import { MemberRow } from "rows/member.slint";
 import { Theme } from "theme.slint";
 import { ChatItem, ForwardRecipient, MemberItem } from "types.slint";
+import { Privacy, PrivateText } from "privacy-veil.slint";
 
 export component ShareLayer inherits ModalLayer {
     in property <string> share-name;
@@ -494,9 +495,10 @@ export component ForwardLayer inherits ModalLayer {
                                     color-idx: recipient.chat.colorIdx;
                                 }
                             }
-                            Text {
-                                text: recipient.chat.name;
-                                color: Theme.text;
+                            PrivateText {
+                                value: recipient.chat.name;
+                                hidden: Privacy.names && !fwd-touch.has-hover;
+                                ink: Theme.text;
                                 font-size: 15px;
                                 font-weight: recipient.selected ? 600 : 400;
                                 vertical-alignment: center;
@@ -517,7 +519,7 @@ export component ForwardLayer inherits ModalLayer {
                         fwd-touch := TouchArea {
                             mouse-cursor: pointer;
                             accessible-role: list-item;
-                            accessible-label: recipient.chat.name;
+                            accessible-label: Privacy.names ? @tr("privacy.hidden") : recipient.chat.name;
                             accessible-item-index: i;
                             accessible-item-count: root.forward-rows.length;
                             accessible-item-selectable: true;

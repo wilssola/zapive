@@ -703,7 +703,7 @@ impl Bridge {
             meta.mentioned = false;
         }
         if let Some(vault) = &self.vault {
-            self.store.hydrate(vault, &jid);
+            self.store.hydrate_at_least(vault, &jid, 100);
         }
         self.send_view_receipts(&jid);
         self.schedule_refresh_chats();

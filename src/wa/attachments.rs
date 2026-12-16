@@ -6,7 +6,7 @@ pub(super) async fn prepare_attachment(
     preparation: crate::outbox::Preparation,
 ) -> Result<wa::Message, String> {
     use whatsapp_rust::wacore::download::MediaType;
-    use whatsapp_rust::waproto::buffa::MessageField;
+    use whatsapp_rust::waproto::protobuf::MessageField;
 
     if parse_jid(&preparation.jid).is_none() {
         return Err("Invalid destination JID".into());
@@ -131,23 +131,21 @@ pub(super) async fn prepare_attachment(
     let mut message = match preparation.kind.as_str() {
         "image" => whatsapp_rust::media::image_message(
             upload,
-            whatsapp_rust::media::ImageOptions {
+            pb!(whatsapp_rust::media::ImageOptions {
                 caption: preparation.caption.filter(|c| !c.is_empty()),
                 jpeg_thumbnail: thumb,
-                ..Default::default()
-            },
+            }),
         ),
         "document" => {
             let fields = document_fields
                 .unwrap_or_else(|| crate::mime::document_fields(&preparation.filename, &[]));
             whatsapp_rust::media::document_message(
                 upload,
-                whatsapp_rust::media::DocumentOptions {
+                pb!(whatsapp_rust::media::DocumentOptions {
                     mimetype: Some(fields.mimetype),
                     file_name: Some(fields.file_name),
                     title: Some(fields.title),
-                    ..Default::default()
-                },
+                }),
             )
         }
         "audio" | "voice" => {
@@ -162,24 +160,22 @@ pub(super) async fn prepare_attachment(
             };
             whatsapp_rust::media::audio_message(
                 upload,
-                whatsapp_rust::media::AudioOptions {
+                pb!(whatsapp_rust::media::AudioOptions {
                     ptt: Some(preparation.kind == "voice"),
                     duration_seconds: seconds,
-                    waveform,
+                    waveform: waveform,
                     mimetype: (preparation.kind == "audio").then(|| mimetype.to_string()),
-                    ..Default::default()
-                },
+                }),
             )
         }
         "gif" => whatsapp_rust::media::video_message(
             upload,
-            whatsapp_rust::media::VideoOptions {
+            pb!(whatsapp_rust::media::VideoOptions {
                 gif_playback: Some(true),
-                ..Default::default()
-            },
+            }),
         ),
         "sticker" => {
-            let sticker = wa::message::StickerMessage {
+            let sticker = pb!(wa::message::StickerMessage {
                 url: Some(upload.url),
                 direct_path: Some(upload.direct_path),
                 media_key: Some(upload.media_key.to_vec()),
@@ -190,12 +186,10 @@ pub(super) async fn prepare_attachment(
                 width: Some(512),
                 height: Some(512),
                 media_key_timestamp: Some(upload.media_key_timestamp),
-                ..Default::default()
-            };
-            wa::Message {
+            });
+            pb!(wa::Message {
                 sticker_message: MessageField::some(sticker),
-                ..Default::default()
-            }
+            })
         }
         _ => unreachable!(),
     };
@@ -258,6 +252,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                     }
                 };
                 let preparation = crate::outbox::Preparation {
+                    quote: None,
                     id: crate::outbox::new_id(),
                     jid,
                     kind: kind.as_str().into(),
@@ -279,6 +274,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
 
         Cmd::SendGifUrl { jid, url } => {
             let preparation = crate::outbox::Preparation {
+                quote: None,
                 id: crate::outbox::new_id(),
                 jid,
                 kind: "gif".into(),

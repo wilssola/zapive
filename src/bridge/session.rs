@@ -1,19 +1,28 @@
 // Boot, unlock, login events, logout and the session lifecycle.
 use super::*;
 
+const CONTACTS_RESYNCED: &str = "contacts_resynced_v1";
+
 impl Bridge {
     // ---- boot ----
 
     // Called from main once the vault is open (or right away without PIN).
     pub fn boot(&mut self, vault: Vault, registered: bool) {
+        let mut clock = std::time::Instant::now();
+        let mut step = |name: &str| {
+            log::info!("[boot] {name}: {} ms", clock.elapsed().as_millis());
+            clock = std::time::Instant::now();
+        };
         crate::media::clean_tmp();
         crate::media::migrate_cache();
+        step("media cache");
         // main opened this account's session and pointed the vault at it.
         self.account = vault.account();
         self.registered = registered;
         let known: Vec<String> = vault.accounts().into_iter().map(|a| a.id).collect();
         crate::paths::sweep_accounts(&known);
         self.store.load_from(&vault);
+        step("store");
         // Known from the last run, so own rows have a face before the
         // connection comes up.
         if let Some(me) = vault
@@ -43,6 +52,9 @@ impl Bridge {
         self.ui
             .set_message_sound(vault.setting_get("message_sound").as_deref() != Some("0"));
         self.load_wallpaper(&vault);
+        self.load_ui_scale(crate::ui_scale::parse(
+            &vault.setting_get("ui_scale").unwrap_or_default(),
+        ));
         self.load_call_silence(&vault);
         // Silence memory is per account and never outlives it.
         self.call_dismissed.clear();
@@ -55,6 +67,7 @@ impl Bridge {
             .set_blur_messages(vault.setting_get("privacy_blur_messages").as_deref() == Some("1"));
         self.ui
             .set_blur_media(vault.setting_get("privacy_blur_media").as_deref() == Some("1"));
+        step("settings");
         self.vault = Some(vault);
         self.load_translation_settings();
         self.load_mcp();
@@ -70,9 +83,11 @@ impl Bridge {
             .set_pin_set(self.vault.as_ref().is_some_and(|v| v.has_pin()));
         self.ui
             .set_screen(if registered { "main" } else { "login" }.into());
+        step("services and outbox");
         self.refresh_accounts();
         self.refresh_labels();
         self.refresh_chats();
+        step("chat list");
         // Nothing to wait for on the login screen or when the stored chat
         // list is already on screen. A paired account with nothing stored
         // (first run, or closed mid-sync) shows the sync page instead.
@@ -88,12 +103,14 @@ impl Bridge {
         self.finish_loading();
         self.refresh_statuses();
         self.refresh_calls();
+        step("statuses and calls");
         // Chats stored before the search index existed get indexed from
         // the vault in the background, a few at a time.
         self.once(4000, |b| b.index_backfill());
         // Before any call can start, so the first one already uses the
         // devices the user picked.
         self.load_devices();
+        step("devices");
         self.wa.send(Cmd::Start);
         // Events that arrived while the PIN screen was up.
         for f in std::mem::take(&mut self.locked_backlog) {
@@ -125,21 +142,45 @@ impl Bridge {
 
     // The window went to the taskbar/tray (or came back). Cosmetic timers
     // sleep meanwhile; after 30 s idle the working set is handed back.
+    // With nobody at the window, hand the pages back. Windows faults the few
+    // still needed in again from its standby list; committed memory does not
+    // change. Anything being played or a call keeps its pages.
+    pub fn on_contacts_resynced(&mut self) {
+        if let Some(vault) = &self.vault {
+            vault.setting_set(CONTACTS_RESYNCED, "1");
+        }
+        self.schedule_refresh_chats();
+    }
+
+    pub fn release_idle_memory(&mut self) {
+        let playing = self.audio.as_ref().is_some_and(|a| !a.paused);
+        if playing || self.call.is_some() || self.ui.get_video_open() {
+            return;
+        }
+        crate::platform::trim_working_set();
+    }
+
     pub fn set_window_idle(&mut self, idle: bool) {
         if self.window_idle == idle {
             return;
         }
         self.window_idle = idle;
         if idle {
+            self.mute_sticker();
             self.anim_timer.stop();
             self.zoom_timer.stop();
+            // Going to the background gives the memory back at once.
+            self.drop_image_caches();
             let since = Instant::now();
             self.idle_since = Some(since);
-            self.once(30_000, move |b| {
-                if b.window_idle && b.idle_since == Some(since) {
-                    crate::platform::trim_working_set();
-                }
-            });
+            // Twice: right after the window goes, and once late work is done.
+            for delay in [1_000, 30_000] {
+                self.once(delay, move |b| {
+                    if b.window_idle && b.idle_since == Some(since) {
+                        b.release_idle_memory();
+                    }
+                });
+            }
         } else {
             self.idle_since = None;
             if !self.animated.is_empty() {
@@ -149,6 +190,17 @@ impl Bridge {
                 self.start_zoom_loop();
             }
         }
+    }
+
+    // Decoded pictures are all on disk and are decoded again when shown.
+    fn drop_image_caches(&mut self) {
+        self.decoded.clear();
+        self.decoded_order.clear();
+        self.decoded_bytes = 0;
+        self.stickers.clear();
+        self.sticker_order.clear();
+        self.sticker_bytes = 0;
+        crate::jobs::clear_link_cache();
     }
 
     // Drops the startup splash. Safe to call any number of times.
@@ -164,6 +216,7 @@ impl Bridge {
             self.ui.set_pairing_code(t("error.invalid_number").into());
             return;
         }
+        self.pairing_rejection = None;
         self.ui.set_pairing_code(t("pairing.generating").into());
         self.wa.send(Cmd::PairWithCode(digits));
     }
@@ -173,7 +226,10 @@ impl Bridge {
     pub fn on_qr(&mut self, code: &str) {
         self.finish_loading();
         self.ui.set_qr_image(qr_image(code));
-        self.ui.set_status_text(t("status.scan_qr").into());
+        // The next code of the rotation must not hide why the last scan
+        // was refused.
+        let status = self.pairing_rejection.unwrap_or("status.scan_qr");
+        self.ui.set_status_text(t(status).into());
     }
 
     pub fn on_pairing_code(&mut self, pretty: &str) {
@@ -191,12 +247,21 @@ impl Bridge {
         self.ui.set_pairing_code(t(key).into());
     }
 
+    // The phone answered but linking did not go through. Shown in both the
+    // QR and the phone-number forms, until another attempt starts.
+    pub fn on_link_rejected(&mut self, key: &'static str) {
+        self.on_pairing_failed_with(key);
+        self.pairing_rejection = Some(key);
+        self.ui.set_status_text(t(key).into());
+    }
+
     pub fn on_status(&mut self, text: &str) {
         self.ui.set_status_text(text.into());
         self.outbox_connected = false;
     }
 
     pub fn on_open(&mut self, pn: &str, lid: &str, name: &str) {
+        self.pairing_rejection = None;
         self.ui.set_alert_open(false);
         self.ui.set_status_text(t("status.connected").into());
         if self.ui.get_screen() == "login" {
@@ -218,7 +283,23 @@ impl Bridge {
         self.registered = true;
         self.wa.send(Cmd::SyncNewsletters);
         self.catchup_connected();
+        // Our two ids are one person, so the conversation with ourselves is
+        // one too.
+        if !pn.is_empty() && !lid.is_empty() {
+            self.store
+                .learn_alias(&normalize_jid(lid), &normalize_jid(pn));
+        }
         self.store.set_self(&[pn, lid]);
+        // Asked again after each connection; the list itself does the asking.
+        self.requested_lids.clear();
+        // Once: names saved on the phone that this install never received.
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(|v| v.setting_get(CONTACTS_RESYNCED).is_none())
+        {
+            self.wa.send(Cmd::ResyncContacts);
+        }
         // A LID-primary session may carry no phone jid at all; our own
         // rows (voice notes, search hits) still need an identity.
         self.self_jid = me;
@@ -279,6 +360,13 @@ impl Bridge {
         self.ui.set_alert_open(true);
     }
 
+    pub fn on_temporary_ban(&mut self, hours: u64) {
+        self.on_fatal("offline");
+        self.ui.set_alert_title(t("alert.ban_title").into());
+        self.ui
+            .set_alert_text(ta("alert.ban_body", &[&hours.to_string()]).into());
+    }
+
     pub fn on_logged_out(&mut self) {
         self.finish_loading();
         self.end_initial_sync();
@@ -329,6 +417,7 @@ impl Bridge {
         self.ui.set_mention_open(false);
         self.ui.set_details_open(false);
         self.cancel_preview();
+        self.mute_sticker();
         self.current_jid = None;
         self.ui.set_typing_members(ModelRc::default());
         self.ui.set_typing_extra(0);
@@ -346,6 +435,7 @@ impl Bridge {
     pub(super) fn wipe_conversations(&mut self) {
         self.ui.set_details_open(false);
         self.cancel_preview();
+        self.mute_sticker();
         self.current_jid = None;
         self.ui.set_typing_members(ModelRc::default());
         self.ui.set_typing_extra(0);
@@ -406,6 +496,7 @@ impl Bridge {
         self.waves.clear();
         self.avatars.clear();
         self.requested_avatars.clear();
+        self.requested_lids.clear();
         self.avatar_tries.clear();
         self.media_inflight.clear();
         self.media_previews.clear();

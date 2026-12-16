@@ -40,6 +40,13 @@ pub fn decode_preview(id: String, bytes: Vec<u8>) {
     });
 }
 
+pub fn clear_link_cache() {
+    // Skipped while a download holds it; the next trim gets it.
+    if let Ok(mut cache) = LINK_CACHE.try_lock() {
+        cache.clear();
+    }
+}
+
 pub fn link_preview(jid: String, id: String, text: String, url: String) {
     // Read now, as the executor did on receipt; see wa::SESSION_EPOCH.
     let epoch = SESSION_EPOCH.load(Ordering::SeqCst);
@@ -78,7 +85,7 @@ pub fn decode_thumb(id: String, bytes: Vec<u8>, link: bool) {
     };
     rt.spawn(async move {
         if let Some(img) = crate::media::bounded_blocking(move || {
-            crate::media::decode_bytes(&bytes, crate::media::BUBBLE_PX)
+            crate::media::decode_bytes(&bytes, crate::media::bubble_px())
         })
         .await
         {

@@ -70,6 +70,28 @@ fn context_of(content: &wa::Message) -> Option<&wa::ContextInfo> {
     None
 }
 
+// A sticker with sound travels wrapped; the sticker is inside.
+pub fn unwrap_sound_sticker(message: &wa::Message) -> &wa::Message {
+    use whatsapp_rust::proto_helpers::MessageExt as _;
+    let base = message.get_base_message();
+    base.audio_sticker_message
+        .as_option()
+        .and_then(|wrapper| wrapper.message.as_option())
+        .unwrap_or(base)
+}
+
+// The sound of a sticker as a message of its own, which the media cache
+// downloads like any other audio.
+pub fn sticker_sound(message: &wa::Message) -> Option<wa::Message> {
+    let sticker = unwrap_sound_sticker(message).sticker_message.as_option()?;
+    let Some(wa::message::sticker_message::Audio::AudioMessage(audio)) = &sticker.audio else {
+        return None;
+    };
+    let mut sound = wa::Message::default();
+    sound.audio_message = (**audio).clone().into();
+    Some(sound)
+}
+
 fn display_content(message: &wa::Message) -> Option<&wa::Message> {
     let mut current = message;
     for _ in 0..32 {
@@ -113,6 +135,13 @@ fn display_content(message: &wa::Message) -> Option<&wa::Message> {
             .or_else(|| {
                 current
                     .poll_creation_message_v4
+                    .as_option()
+                    .and_then(|m| m.message.as_option())
+            })
+            // A sticker with sound: the sticker (and its audio) sit inside.
+            .or_else(|| {
+                current
+                    .audio_sticker_message
                     .as_option()
                     .and_then(|m| m.message.as_option())
             });
@@ -508,16 +537,15 @@ pub fn reply_response(message: &StoredMessage, index: usize) -> Option<wa::Messa
     let content = display_content(raw)?;
     let (_, options) = reply_card(content)?;
     let option = options.get(index)?;
-    let context = wa::ContextInfo {
+    let context = pb!(wa::ContextInfo {
         stanza_id: Some(message.id.clone()),
         participant: Some(message.sender_jid.clone()),
         quoted_message: Some(content.clone()).into(),
-        ..Default::default()
-    };
+    });
     let mut response = wa::Message::default();
     match option.kind {
         "buttons" => {
-            response.buttons_response_message = Some(wa::message::ButtonsResponseMessage {
+            response.buttons_response_message = Some(pb!(wa::message::ButtonsResponseMessage {
                 selected_button_id: Some(option.id.clone()),
                 response: Some(
                     wa::message::buttons_response_message::Response::SelectedDisplayText(
@@ -526,31 +554,32 @@ pub fn reply_response(message: &StoredMessage, index: usize) -> Option<wa::Messa
                 ),
                 r#type: Some(wa::message::buttons_response_message::Type::DisplayText),
                 context_info: Some(context).into(),
-            })
+            }))
             .into()
         }
         "list" => {
-            response.list_response_message = Some(wa::message::ListResponseMessage {
+            response.list_response_message = Some(pb!(wa::message::ListResponseMessage {
                 title: Some(option.label.clone()),
                 list_type: Some(wa::message::list_response_message::ListType::SingleSelect),
-                single_select_reply: Some(wa::message::list_response_message::SingleSelectReply {
-                    selected_row_id: Some(option.id.clone()),
-                })
+                single_select_reply: Some(pb!(
+                    wa::message::list_response_message::SingleSelectReply {
+                        selected_row_id: Some(option.id.clone()),
+                    }
+                ))
                 .into(),
                 context_info: Some(context).into(),
-                ..Default::default()
-            })
+            }))
             .into()
         }
         "template" => {
-            response.template_button_reply_message = Some(wa::message::TemplateButtonReplyMessage {
-                selected_id: Some(option.id.clone()),
-                selected_display_text: Some(option.label.clone()),
-                selected_index: Some(option.index),
-                context_info: Some(context).into(),
-                ..Default::default()
-            })
-            .into()
+            response.template_button_reply_message =
+                Some(pb!(wa::message::TemplateButtonReplyMessage {
+                    selected_id: Some(option.id.clone()),
+                    selected_display_text: Some(option.label.clone()),
+                    selected_index: Some(option.index),
+                    context_info: Some(context).into(),
+                }))
+                .into()
         }
         "quick_reply" | "single_select" => {
             use wa::message::interactive_response_message as ir;
@@ -559,24 +588,24 @@ pub fn reply_response(message: &StoredMessage, index: usize) -> Option<wa::Messa
             } else {
                 serde_json::json!({"id": option.id, "title": option.label})
             };
-            response.interactive_response_message = Some(wa::message::InteractiveResponseMessage {
-                body: Some(ir::Body {
-                    text: Some(option.label.clone()),
-                    ..Default::default()
-                })
-                .into(),
-                context_info: Some(context).into(),
-                interactive_response_message: Some(
-                    ir::InteractiveResponseMessage::NativeFlowResponseMessage(Box::new(
-                        ir::NativeFlowResponseMessage {
-                            name: Some(option.kind.into()),
-                            params_json: Some(params.to_string()),
-                            version: Some(3),
-                        },
-                    )),
-                ),
-            })
-            .into();
+            response.interactive_response_message =
+                Some(pb!(wa::message::InteractiveResponseMessage {
+                    body: Some(pb!(ir::Body {
+                        text: Some(option.label.clone()),
+                    }))
+                    .into(),
+                    context_info: Some(context).into(),
+                    interactive_response_message: Some(
+                        ir::InteractiveResponseMessage::NativeFlowResponseMessage(Box::new(pb!(
+                            ir::NativeFlowResponseMessage {
+                                name: Some(option.kind.into()),
+                                params_json: Some(params.to_string()),
+                                version: Some(3),
+                            }
+                        ),)),
+                    ),
+                }))
+                .into();
         }
         _ => return None,
     }
@@ -869,7 +898,7 @@ pub fn poll_definition(message: &wa::Message) -> Option<(String, Vec<String>, u3
 }
 
 fn has_unsupported_content(content: &wa::Message) -> bool {
-    use whatsapp_rust::waproto::buffa::Message as _;
+    use whatsapp_rust::waproto::protobuf::Message as _;
     let mut remaining = content.clone();
     macro_rules! clear {
         ($($field:ident),* $(,)?) => { $(remaining.$field = Default::default();)* };
@@ -948,14 +977,14 @@ pub fn from_live(store: &mut Store, inbound: &InboundMessage) -> Option<StoredMe
         sender: src.sender.to_non_ad_string(),
         sender_alt: src.sender_alt.as_ref().map(|j| j.to_non_ad_string()),
         recipient_alt: src.recipient_alt.as_ref().map(|j| j.to_non_ad_string()),
-        id: &info.id,
+        id: info.id.as_str(),
         from_me: src.is_from_me,
         push_name: &info.push_name,
         verified_name: info
             .verified_name
             .as_deref()
             .and_then(|vn| vn.name.as_deref()),
-        timestamp: info.timestamp.timestamp(),
+        timestamp: info.timestamp.as_secs(),
     };
     normalize(store, &meta, &inbound.message, &HashMap::new(), 0)
 }
@@ -1571,7 +1600,7 @@ pub fn status_entry(store: &mut Store, inbound: &InboundMessage) -> Option<Store
         link_title: String::new(),
         link_desc: String::new(),
         link_url: String::new(),
-        timestamp: info.timestamp.timestamp(),
+        timestamp: info.timestamp.as_secs(),
         mimetype: String::new(),
         media_w: 0,
         media_h: 0,
@@ -1609,18 +1638,49 @@ mod tests {
         )
     }
 
+    // A `Message` written out by hand, so the test does not depend on the
+    // encoder agreeing with itself: audioStickerMessage (134) wraps a
+    // message whose stickerMessage (26) carries audioMessage (26) with a
+    // duration (5) of 3 seconds.
+    const STICKER_WITH_SOUND: &[u8] = &[
+        0xb2, 0x08, 0x0a, // Message.audioStickerMessage
+        0x0a, 0x08, // FutureProofMessage.message
+        0xd2, 0x01, 0x05, // Message.stickerMessage
+        0xd2, 0x01, 0x02, // StickerMessage.audioMessage
+        0x28, 0x03, // AudioMessage.seconds
+    ];
+
+    #[test]
+    fn a_sticker_with_sound_shows_its_sticker() {
+        use whatsapp_rust::waproto::protobuf::Message as _;
+        let message = wa::Message::decode_from_slice(STICKER_WITH_SOUND).unwrap();
+        let sticker = display_content(&message)
+            .and_then(|content| content.sticker_message.as_option())
+            .expect("the sticker inside the wrapper");
+        assert_eq!(
+            match &sticker.audio {
+                Some(wa::message::sticker_message::Audio::AudioMessage(audio)) => audio.seconds,
+                _ => None,
+            },
+            Some(3)
+        );
+        let sound = sticker_sound(&message).expect("the sound inside the sticker");
+        assert_eq!(sound.audio_message.as_option().unwrap().seconds, Some(3));
+        assert!(unwrap_sound_sticker(&message).sticker_message.is_set());
+        let stored = map(message).unwrap();
+        assert!(stored.sticker);
+    }
+
     #[test]
     fn audio_document_keeps_protocol_kind_filename_and_unlistened_state() {
-        let message = map(wa::Message {
-            document_message: wa::message::DocumentMessage {
+        let message = map(pb!(wa::Message {
+            document_message: pb!(wa::message::DocumentMessage {
                 file_name: Some("original.opus".into()),
                 mimetype: Some("audio/ogg".into()),
                 file_length: Some(204 * 1024),
-                ..Default::default()
-            }
+            })
             .into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(message.kind == MessageKind::Doc);
         assert_eq!(message.text, "original.opus");
@@ -1632,65 +1692,55 @@ mod tests {
     fn invented_reply_messages() -> Vec<wa::Message> {
         use wa::message::*;
         vec![
-            wa::Message {
-                buttons_message: Some(ButtonsMessage {
+            pb!(wa::Message {
+                buttons_message: Some(pb!(ButtonsMessage {
                     content_text: Some("Choose a delivery window".into()),
-                    buttons: vec![buttons_message::Button {
+                    buttons: vec![pb!(buttons_message::Button {
                         button_id: Some("opaque: morning ".into()),
-                        button_text: Some(buttons_message::button::ButtonText {
+                        button_text: Some(pb!(buttons_message::button::ButtonText {
                             display_text: Some("Morning".into()),
-                        })
+                        }))
                         .into(),
                         r#type: Some(buttons_message::button::Type::Response),
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                })
+                    })],
+                }))
                 .into(),
-                ..Default::default()
-            },
-            wa::Message {
-                list_message: Some(ListMessage {
+            }),
+            pb!(wa::Message {
+                list_message: Some(pb!(ListMessage {
                     title: Some("Delivery".into()),
                     list_type: Some(list_message::ListType::SingleSelect),
-                    sections: vec![list_message::Section {
-                        rows: vec![list_message::Row {
+                    sections: vec![pb!(list_message::Section {
+                        rows: vec![pb!(list_message::Row {
                             title: Some("Morning".into()),
                             row_id: Some("opaque: morning ".into()),
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    }],
-                    ..Default::default()
-                })
+                        })],
+                    })],
+                }))
                 .into(),
-                ..Default::default()
-            },
-            wa::Message {
-                template_message: Some(TemplateMessage {
-                    hydrated_template: Some(template_message::HydratedFourRowTemplate {
+            }),
+            pb!(wa::Message {
+                template_message: Some(pb!(TemplateMessage {
+                    hydrated_template: Some(pb!(template_message::HydratedFourRowTemplate {
                         hydrated_content_text: Some("Delivery".into()),
-                        hydrated_buttons: vec![wa::HydratedTemplateButton {
+                        hydrated_buttons: vec![pb!(wa::HydratedTemplateButton {
                             index: Some(7),
                             hydrated_button: Some(
                                 wa::hydrated_template_button::HydratedButton::QuickReplyButton(
-                                    Box::new(
+                                    Box::new(pb!(
                                         wa::hydrated_template_button::HydratedQuickReplyButton {
                                             display_text: Some("Morning".into()),
                                             id: Some("opaque: morning ".into()),
-                                        },
-                                    ),
+                                        }
+                                    ),),
                                 ),
                             ),
-                        }],
-                        ..Default::default()
-                    })
+                        })],
+                    }))
                     .into(),
-                    ..Default::default()
-                })
+                }))
                 .into(),
-                ..Default::default()
-            },
+            }),
             native_reply(
                 "quick_reply",
                 r#"{"display_text":"Morning","id":"opaque: morning "}"#,
@@ -1704,22 +1754,19 @@ mod tests {
 
     fn native_reply(name: &str, params: &str) -> wa::Message {
         use wa::message::interactive_message as im;
-        wa::Message {
-            interactive_message: Some(wa::message::InteractiveMessage {
+        pb!(wa::Message {
+            interactive_message: Some(pb!(wa::message::InteractiveMessage {
                 interactive_message: Some(im::InteractiveMessage::NativeFlowMessage(Box::new(
-                    im::NativeFlowMessage {
-                        buttons: vec![im::native_flow_message::NativeFlowButton {
+                    pb!(im::NativeFlowMessage {
+                        buttons: vec![pb!(im::native_flow_message::NativeFlowButton {
                             name: Some(name.into()),
                             button_params_json: Some(params.into()),
-                        }],
-                        ..Default::default()
-                    },
+                        })],
+                    }),
                 ))),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        }
+        })
     }
 
     #[test]
@@ -1737,7 +1784,7 @@ mod tests {
 
     #[test]
     fn reply_options_map_and_build_typed_responses() {
-        use whatsapp_rust::waproto::buffa::Message as _;
+        use whatsapp_rust::waproto::protobuf::Message as _;
         for (i, raw) in invented_reply_messages().into_iter().enumerate() {
             let stored = map(raw).unwrap();
             assert_eq!(special_card(&stored).options, ["Morning"]);
@@ -1834,18 +1881,17 @@ mod tests {
             .clone();
         template.hydrated_buttons.insert(
             0,
-            wa::HydratedTemplateButton {
-                hydrated_button: Some(HydratedButton::CallButton(Box::new(HydratedCallButton {
-                    display_text: Some("Call the fictional shop".into()),
-                    ..Default::default()
-                }))),
-                ..Default::default()
-            },
+            pb!(wa::HydratedTemplateButton {
+                hydrated_button: Some(HydratedButton::CallButton(Box::new(pb!(
+                    HydratedCallButton {
+                        display_text: Some("Call the fictional shop".into()),
+                    }
+                )))),
+            }),
         );
-        raw.template_message = Some(wa::message::TemplateMessage {
+        raw.template_message = Some(pb!(wa::message::TemplateMessage {
             format: Some(Format::HydratedFourRowTemplate(Box::new(template))),
-            ..Default::default()
-        })
+        }))
         .into();
         let stored = map(raw).unwrap();
         assert_eq!(special_card(&stored).options, ["Morning"]);
@@ -1874,9 +1920,9 @@ mod tests {
         }
         for raw in invented_reply_messages() {
             for version in 0..3 {
-                let wrapped = Some(wa::message::FutureProofMessage {
+                let wrapped = Some(pb!(wa::message::FutureProofMessage {
                     message: Some(raw.clone()).into(),
-                })
+                }))
                 .into();
                 let mut private = wa::Message::default();
                 match version {
@@ -1895,10 +1941,9 @@ mod tests {
 
     #[test]
     fn live_verified_name_is_recorded_and_never_replaces_a_contact() {
-        let message = wa::Message {
+        let message = pb!(wa::Message {
             conversation: Some("oi".into()),
-            ..Default::default()
-        };
+        });
         let live = |verified: Option<&'static str>| LiveMeta {
             chat: "5511900000000@s.whatsapp.net".into(),
             sender: "5511900000000@s.whatsapp.net".into(),
@@ -1942,10 +1987,9 @@ mod tests {
     #[test]
     fn text_metadata_and_empty_messages() {
         assert!(map(wa::Message::default()).is_none());
-        let m = map(wa::Message {
+        let m = map(pb!(wa::Message {
             conversation: Some("hello".into()),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert_eq!(m.text, "hello");
         assert_eq!(m.jid, "123@s.whatsapp.net");
@@ -1958,62 +2002,50 @@ mod tests {
 
     #[test]
     fn media_fields_and_defaults() {
-        let image = map(wa::Message {
-            image_message: Some(wa::message::ImageMessage {
+        let image = map(pb!(wa::Message {
+            image_message: Some(pb!(wa::message::ImageMessage {
                 caption: Some("caption".into()),
                 width: Some(640),
                 height: Some(480),
                 mimetype: Some("image/png".into()),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(matches!(image.kind, MessageKind::Image));
         assert_eq!((image.media_w, image.media_h), (640, 480));
         assert_eq!(image.text, "caption");
         assert_eq!(image.mimetype, "image/png");
-        let audio = map(wa::Message {
-            audio_message: Some(wa::message::AudioMessage {
-                seconds: Some(65),
-                ..Default::default()
-            })
-            .into(),
-            ..Default::default()
-        })
+        let audio = map(pb!(wa::Message {
+            audio_message: Some(pb!(wa::message::AudioMessage { seconds: Some(65) })).into(),
+        }))
         .unwrap();
         assert!(matches!(audio.kind, MessageKind::Audio));
         assert_eq!(audio.duration_sec, 65);
-        let video = map(wa::Message {
-            video_message: Some(wa::message::VideoMessage {
+        let video = map(pb!(wa::Message {
+            video_message: Some(pb!(wa::message::VideoMessage {
                 gif_playback: Some(true),
                 seconds: Some(9),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(matches!(video.kind, MessageKind::Video));
         assert!(video.gif);
         assert_eq!(video.duration_sec, 9);
-        let sticker = map(wa::Message {
+        let sticker = map(pb!(wa::Message {
             sticker_message: Some(wa::message::StickerMessage::default()).into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(sticker.sticker);
         assert!(matches!(sticker.kind, MessageKind::Image));
-        let doc = map(wa::Message {
-            document_message: Some(wa::message::DocumentMessage {
+        let doc = map(pb!(wa::Message {
+            document_message: Some(pb!(wa::message::DocumentMessage {
                 file_name: Some("report.pdf".into()),
                 title: Some("ignored".into()),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(matches!(doc.kind, MessageKind::Doc));
         assert_eq!(doc.text, "report.pdf");
@@ -2021,24 +2053,21 @@ mod tests {
 
     #[test]
     fn extended_text_context_and_link_preview() {
-        let m = map(wa::Message {
-            extended_text_message: Some(wa::message::ExtendedTextMessage {
+        let m = map(pb!(wa::Message {
+            extended_text_message: Some(pb!(wa::message::ExtendedTextMessage {
                 text: Some("link".into()),
                 title: Some("title".into()),
                 description: Some("description".into()),
                 matched_text: Some("https://example.com".into()),
-                context_info: Some(wa::ContextInfo {
+                context_info: Some(pb!(wa::ContextInfo {
                     is_forwarded: Some(true),
                     stanza_id: Some("quoted".into()),
                     mentioned_jid: vec!["456@s.whatsapp.net".into()],
-                    ..Default::default()
-                })
+                }))
                 .into(),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        })
+        }))
         .unwrap();
         assert!(m.forwarded);
         assert_eq!(m.quote_id, "");
@@ -2051,17 +2080,15 @@ mod tests {
     #[test]
     fn protocol_reaction_and_unknown_payloads_are_not_bubbles() {
         assert!(
-            map(wa::Message {
+            map(pb!(wa::Message {
                 reaction_message: Some(wa::message::ReactionMessage::default()).into(),
-                ..Default::default()
-            })
+            }))
             .is_none()
         );
         assert!(
-            map(wa::Message {
+            map(pb!(wa::Message {
                 protocol_message: Some(wa::message::ProtocolMessage::default()).into(),
-                ..Default::default()
-            })
+            }))
             .is_none()
         );
     }
@@ -2070,23 +2097,20 @@ mod tests {
     fn history_requires_key_id_and_message() {
         let mut store = Store::default();
         assert!(from_history(&mut store, &wa::WebMessageInfo::default()).is_none());
-        let mut web = wa::WebMessageInfo {
-            key: Some(wa::MessageKey {
+        let mut web = pb!(wa::WebMessageInfo {
+            key: Some(pb!(wa::MessageKey {
                 id: Some("history".into()),
                 remote_jid: Some("123@s.whatsapp.net".into()),
                 from_me: Some(true),
-                ..Default::default()
-            })
+            }))
             .into(),
-            message: Some(wa::Message {
+            message: Some(pb!(wa::Message {
                 conversation: Some("old".into()),
-                ..Default::default()
-            })
+            }))
             .into(),
             message_timestamp: Some(99),
             starred: Some(true),
-            ..Default::default()
-        };
+        });
         let m = from_history(&mut store, &web).unwrap();
         assert_eq!(m.timestamp, 99);
         assert_eq!(m.status, 2);
@@ -2098,30 +2122,26 @@ mod tests {
 
     #[test]
     fn history_normalizes_device_jids_and_defaults_timestamp() {
-        let web = wa::WebMessageInfo {
-            key: Some(wa::MessageKey {
+        let web = pb!(wa::WebMessageInfo {
+            key: Some(pb!(wa::MessageKey {
                 remote_jid: Some("123:7@s.whatsapp.net".into()),
                 id: Some("device".into()),
-                ..Default::default()
-            })
+            }))
             .into(),
-            message: Some(wa::Message {
+            message: Some(pb!(wa::Message {
                 conversation: Some("body".into()),
-                ..Default::default()
-            })
+            }))
             .into(),
-            ..Default::default()
-        };
+        });
         let m = from_history(&mut Store::default(), &web).unwrap();
         assert_eq!(m.jid, "123@s.whatsapp.net");
         assert_eq!(m.timestamp, 0);
         assert_eq!(m.status, 0);
         let mut invalid = web.clone();
-        invalid.key = Some(wa::MessageKey {
+        invalid.key = Some(pb!(wa::MessageKey {
             remote_jid: Some("123@s.whatsapp.net".into()),
             id: Some(String::new()),
-            ..Default::default()
-        })
+        }))
         .into();
         assert!(from_history(&mut Store::default(), &invalid).is_none());
     }

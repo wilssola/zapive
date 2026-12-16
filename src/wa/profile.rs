@@ -12,7 +12,11 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 match client.newsletter().get_metadata(&target).await {
                     Ok(meta) => {
                         let name = meta.name.clone();
-                        let url = meta.picture_url.clone().or(meta.preview_url.clone());
+                        let url = meta
+                            .picture_url
+                            .as_deref()
+                            .or(meta.preview_url.as_deref())
+                            .map(picture_link);
                         let avatar = match url {
                             Some(url) => tokio::task::spawn_blocking(move || {
                                 let mut res = ureq::get(&url).call().ok()?;
@@ -37,11 +41,11 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                     return;
                 };
                 if group {
-                    match client.groups().get_metadata(&target).await {
+                    match client.groups().fetch_metadata(&target).await {
                         Ok(meta) => {
                             let desc = meta.description.clone().unwrap_or_default();
                             let members = meta
-                                .size
+                                .participant_count
                                 .map(|s| s as usize)
                                 .unwrap_or(meta.participants.len());
                             ui_apply(move |b| b.on_chat_info(&jid, "", &desc, members));
@@ -89,7 +93,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                             return Some((None, fresh)); // remembered "no picture"
                         }
                         let bytes = crate::media::read_cached(&key, &path)?;
-                        let img = crate::media::decode_cover(&bytes, crate::media::AVATAR_PX)?;
+                        let img = crate::media::decode_cover(&bytes, crate::media::avatar_px())?;
                         // A preview-sized file counts as stale, so the
                         // full picture replaces it.
                         Some((Some(img), fresh && crate::media::avatar_is_full(&bytes)))
@@ -118,7 +122,8 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                         let img = tokio::task::spawn_blocking(move || {
                             let mut res = ureq::get(&url).call().ok()?;
                             let bytes = res.body_mut().read_to_vec().ok()?;
-                            let img = crate::media::decode_cover(&bytes, crate::media::AVATAR_PX)?;
+                            let img =
+                                crate::media::decode_cover(&bytes, crate::media::avatar_px())?;
                             let _ = std::fs::write(&path, key.encrypt_bytes(&bytes));
                             Some(img)
                         })

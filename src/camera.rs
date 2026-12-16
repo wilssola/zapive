@@ -317,10 +317,10 @@ fn capture(
                 produced += 1;
                 // A full channel means the relay is behind; dropping the
                 // frame is what video is supposed to do.
-                let frame = TimedVideoFrame {
-                    data: au,
-                    timestamp: captured,
-                };
+                let frame = TimedVideoFrame::builder()
+                    .data(au)
+                    .timestamp(captured)
+                    .build();
                 if tx.try_send(frame).is_err() {
                     refused += 1;
                 }

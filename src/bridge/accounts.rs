@@ -301,6 +301,7 @@ impl Bridge {
             self.self_jid = me;
         }
         self.ui.set_qr_image(crate::qr::empty_image());
+        self.pairing_rejection = None;
         self.ui.set_pairing_mode(false);
         self.ui.set_pairing_code("".into());
         self.ui.set_status_text(t("status.connecting").into());

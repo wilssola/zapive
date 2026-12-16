@@ -19,6 +19,9 @@ slint = { git = "https://github.com/slint-ui/slint", rev = "e492aa764c83c5b5c2cd
     "renderer-skia-opengl",
     "renderer-software",
     "renderer-skia-software",
+    "renderer-femtovg",
+    "renderer-femtovg-wgpu",
+    "renderer-vello",
     "accessibility",
     "compat-1-2",
     # Registers the bundled emoji font as a fallback at run time.
@@ -32,17 +35,17 @@ slint = { git = "https://github.com/slint-ui/slint", rev = "e492aa764c83c5b5c2cd
 # only the codec leaves a client that signals a call and then cannot carry
 # it. `voip-libopus` is deliberately left out: it links C libopus, and the
 # PCM path already encodes with MLOW.
-# Pinned to a git rev, not 0.7.0: the released video `<offer>` sends
-# `enc="h264" dec="h264" orientation="0"`, and WhatsApp's own `<video>`
-# reader takes only `h.264`/`H264` and has no `orientation` attribute at
-# all -- so it discarded the child, acked the offer and never rang the
-# callee, while an audio offer to the same contact went through. Upstream
-# 6966ddc rebuilt the node against that reader, and 310b969b added the
-# RTCP PLI that recovers a torn picture; move back to crates.io once a
-# release carries both.
-whatsapp-rust = { git = "https://github.com/jlucaso1/whatsapp-rust", rev = "a5671942b3ed23a585e5bd9f75ab67b22e7ae460", default-features = false, features = [
+# Pinned to the v0.8.0 release by commit rather than tag name, so the source
+# cannot move underneath the build. It carries the fixes this app was pinned
+# ahead of 0.7.0 for: the video `<offer>` that WhatsApp's own reader accepts
+# (upstream 6966ddc; the released 0.7.0 one never rang the callee) and the RTCP
+# PLI that recovers a torn picture (310b969b).
+# `sqlite-storage-bundled` is needed since 0.8.0: plain `sqlite-storage` links
+# the system SQLite.
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "f326af669b36263a23ecbf682ab64580098b1faa", default-features = false, features = [
     "signal",
     "sqlite-storage",
+    "sqlite-storage-bundled",
     "tokio-transport",
     "tokio-runtime",
     "ureq-client",
@@ -55,10 +58,10 @@ fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs"
 ab_glyph = "0.2.32"
 qrcode = "0.14"
 sys-locale = "0.3"
-# Must resolve to the same libsqlite3-sys (0.38) that whatsapp-rust's
+# Must resolve to the same libsqlite3-sys (0.40) that whatsapp-rust's
 # diesel links, or cargo refuses the duplicate native sqlite3.
-rusqlite = { version = "0.40", features = ["bundled"] }
-aes-gcm = "0.10"
+rusqlite = { version = "0.42", features = ["bundled"] }
+aes-gcm = "0.11"
 scrypt = { version = "0.12", default-features = false }
 # Both already sit in the tree as scrypt's own dependencies (hmac 0.12,
 # sha2 0.10); pinning them directly adds no new crate and no binary
@@ -68,7 +71,7 @@ hmac = "0.12"
 sha2 = "0.10"
 rand = "0.9"
 zeroize = "1"
-base64 = "0.22"
+base64 = "0.23"
 # whatsapp-rust reports through `log`; without a logger installed its
 # call diagnostics are dropped on the floor.
 log = "0.4"
@@ -82,8 +85,16 @@ chrono = "0.4"
 regex = "1"
 url = "2"
 arboard = "3"
-kamadak-exif = "0.5"
+kamadak-exif = "0.6"
 ureq = "3"
+# The process-wide TLS provider: aws-lc-rs offers the hybrid post-quantum key
+# exchange (X25519MLKEM768), which `ring` does not. See src/tls.rs.
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+] }
 cpal = "0.18"
 # Camera capture for video calls: MSMF/AVFoundation/V4L2 behind one API.
 # `decoding` is off on purpose -- it pulls mozjpeg (C); the `image` crate
@@ -128,6 +139,7 @@ self_update = { version = "1.3.0", default-features = false, features = ["rustls
 [target.'cfg(windows)'.dependencies]
 ct2rs = { version = "0.10", default-features = false, features = ["system", "cuda-dynamic-loading"] }
 tray-icon = { version = "0.26.1", default-features = false }
+window-vibrancy = "0.8.1"
 windows = { version = "0.58", features = [
     "Win32_Graphics",
     "Win32_Graphics_Dwm",
@@ -149,12 +161,20 @@ windows = { version = "0.58", features = [
     "ApplicationModel_Core",
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSResponder",
+    "NSView",
+] }
+# Liquid Glass and vibrancy behind the window.
+window-vibrancy = "0.8.1"
 
 # Elsewhere CTranslate2 is compiled from source and linked statically
 # (CPU, ruy backend): needs CMake and a C++17 toolchain.
@@ -191,3 +211,8 @@ lto = "fat"
 codegen-units = 1
 strip = true
 opt-level = "s"
+
+# The software renderer with colour glyphs (see its PATCH.md), so emoji show
+# in the mode that uses the least memory.
+[patch."https://github.com/slint-ui/slint"]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

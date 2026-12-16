@@ -70,6 +70,7 @@ impl Bridge {
         seconds: u32,
         poster: Option<slint::Image>,
     ) {
+        self.mute_sticker();
         self.video_gen += 1;
         let generation = self.video_gen;
         self.video_playing = true;

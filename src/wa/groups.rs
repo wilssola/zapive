@@ -1,5 +1,27 @@
 // Group metadata and membership.
 use super::*;
+use whatsapp_rust::{GroupError, GroupHierarchy, GroupLookupResult, GroupMetadata};
+
+// Full metadata, participants included, of every group we are in: the list
+// call only returns overviews.
+async fn participating_metadata(client: &Client) -> Result<Vec<GroupMetadata>, GroupError> {
+    let groups = client.groups();
+    let ids: Vec<whatsapp_rust::Jid> = groups
+        .list_participating()
+        .await?
+        .into_iter()
+        .map(|group| group.id)
+        .collect();
+    Ok(groups
+        .fetch_metadata_batch(&ids)
+        .await?
+        .into_iter()
+        .filter_map(|result| match result {
+            GroupLookupResult::Found(meta) => Some(*meta),
+            _ => None,
+        })
+        .collect())
+}
 
 pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
     match cmd {
@@ -9,7 +31,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 let Some(target) = parse_jid(&jid) else {
                     return;
                 };
-                match client.groups().get_metadata(&target).await {
+                match client.groups().fetch_metadata(&target).await {
                     Ok(meta) => {
                         let members = meta
                             .participants
@@ -32,7 +54,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                             .collect();
                         let snap = GroupSnapshot {
                             jid,
-                            subject: meta.subject.clone(),
+                            subject: meta.subject.clone().unwrap_or_default(),
                             desc: meta.description.clone().unwrap_or_default(),
                             announce: meta.is_announcement,
                             ephemeral: meta
@@ -84,12 +106,11 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::FetchCommonGroups { jid, identities } => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                let result = client.groups().get_participating().await;
-                let groups = match result {
+                let groups = match participating_metadata(&client).await {
                     Ok(groups) => Some(
                         groups
                             .into_iter()
-                            .filter_map(|(group_jid, meta)| {
+                            .filter_map(|meta| {
                                 let shared = meta.participants.iter().any(|participant| {
                                     std::iter::once(&participant.jid)
                                         .chain(participant.phone_number.iter())
@@ -98,7 +119,12 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                                             identities.contains(&identity.to_non_ad_string())
                                         })
                                 });
-                                shared.then(|| (group_jid.to_non_ad_string(), meta.subject))
+                                shared.then(|| {
+                                    (
+                                        meta.id.to_non_ad_string(),
+                                        meta.subject.clone().unwrap_or_default(),
+                                    )
+                                })
                             })
                             .collect::<Vec<_>>(),
                     ),
@@ -113,16 +139,23 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
         Cmd::FetchGroups => {
             let client = ctx.client.clone();
             tokio::spawn(async move {
-                match client.groups().get_participating().await {
+                match client.groups().list_participating().await {
                     Ok(groups) => {
                         let list: Vec<(String, String, bool, Option<String>)> = groups
-                            .iter()
-                            .map(|(jid, meta)| {
+                            .into_iter()
+                            .map(|group| {
+                                let (community, parent) = match group.hierarchy {
+                                    GroupHierarchy::Community => (true, None),
+                                    GroupHierarchy::Subgroup { parent, .. } => {
+                                        (false, Some(parent.to_non_ad_string()))
+                                    }
+                                    _ => (false, None),
+                                };
                                 (
-                                    jid.to_non_ad_string(),
-                                    meta.subject.clone(),
-                                    meta.is_parent_group,
-                                    meta.parent_group_jid.as_ref().map(|j| j.to_non_ad_string()),
+                                    group.id.to_non_ad_string(),
+                                    group.subject.unwrap_or_default(),
+                                    community,
+                                    parent,
                                 )
                             })
                             .collect();

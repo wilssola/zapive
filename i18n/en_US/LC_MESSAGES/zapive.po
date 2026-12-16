@@ -1071,6 +1071,12 @@ msgstr "Linking with a phone number is not available for this account. Use the Q
 msgid "pairing.qr_expired"
 msgstr "The QR code expired before it was scanned. Restart Zapive to get a new one."
 
+msgid "pairing.rejected"
+msgstr "WhatsApp could not finish linking this device. Scan a new QR code or request a new pairing code."
+
+msgid "pairing.multidevice_required"
+msgstr "Your phone scanned the code without multi-device support. Update WhatsApp on your phone and try again."
+
 msgid "pairing.outdated"
 msgstr "This version of Zapive is too old for WhatsApp. Update Zapive and try again."
 
@@ -1487,6 +1493,12 @@ msgstr "Cannot reach WhatsApp"
 
 msgid "alert.offline_body"
 msgstr "Zapive has been retrying without success. Check the connection and try again."
+
+msgid "alert.ban_title"
+msgstr "Account temporarily banned"
+
+msgid "alert.ban_body"
+msgstr "WhatsApp temporarily banned this account. Try again in about {0} h."
 
 msgid "alert.retry"
 msgstr "Try again"
@@ -2342,6 +2354,9 @@ msgstr "Go to quoted message"
 msgid "accessibility.open_video"
 msgstr "Play video"
 
+msgid "accessibility.play_sticker_sound"
+msgstr "Play sticker sound"
+
 msgid "accessibility.open_image"
 msgstr "Open image"
 
@@ -2413,6 +2428,24 @@ msgstr "OpenGL"
 
 msgid "settings.graphics.software"
 msgstr "Software"
+
+msgid "settings.graphics.femtovg"
+msgstr "FemtoVG"
+
+msgid "settings.graphics.vello"
+msgstr "Vello"
+
+msgid "settings.graphics.femtovg_wgpu"
+msgstr "FemtoVG WGPU"
+
+msgid "settings.ui_scale.title"
+msgstr "Interface size"
+
+msgid "settings.ui_scale.description"
+msgstr "Scale the text and controls. Applies when Zapive starts."
+
+msgid "settings.ui_scale.restart"
+msgstr "Restart Zapive to apply the new interface size."
 
 msgid "settings.wallpaper.scale"
 msgstr "Background scale"
@@ -2490,3 +2523,39 @@ msgstr "Listen to recording"
 
 msgid "accessibility.stop_preview"
 msgstr "Stop listening"
+
+msgid "settings.wallpaper.picture"
+msgstr "Your own picture"
+
+msgid "settings.wallpaper.picture_choose"
+msgstr "Choose"
+
+msgid "settings.wallpaper.picture_remove"
+msgstr "Remove"
+
+msgid "settings.wallpaper.picture_failed"
+msgstr "That picture could not be used."
+
+msgid "settings.restart.title"
+msgstr "Restart Zapive?"
+
+msgid "settings.restart.body"
+msgstr "This change only applies after a restart."
+
+msgid "settings.restart.later"
+msgstr "Later"
+
+msgid "settings.restart.now"
+msgstr "Restart now"
+
+msgid "privacy.hidden"
+msgstr "Hidden"
+
+msgid "settings.appearance.material"
+msgstr "Window material"
+
+msgid "settings.appearance.material.description"
+msgstr "The system effect behind the glass style."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automatic"

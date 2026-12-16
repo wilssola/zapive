@@ -174,7 +174,7 @@ pub(super) async fn run_call(
     // offer reached the peer -- a call that rang and went unanswered
     // never gets here either -- so it is a diagnostic, not a verdict.
     let connected = Arc::new(AtomicBool::new(false));
-    let events = handle.events();
+    let events = handle.take_events();
     let watched = id.clone();
     let allocated = connected.clone();
     tokio::spawn(async move {
@@ -182,6 +182,10 @@ pub(super) async fn run_call(
         // whether it ever happened, not how often.
         let mut seen_video_report = false;
         let mut reports = 0u32;
+        let Some(mut events) = events else {
+            log::warn!("[call] the event queue was already taken");
+            return;
+        };
         while let Ok(event) = events.recv().await {
             match event {
                 CallEvent::RelayAllocated => {
@@ -206,7 +210,7 @@ pub(super) async fn run_call(
                 // The peer wants to add video, or has answered our own
                 // request. A request is parked until the user agrees: the
                 // camera must never come on by itself.
-                CallEvent::VideoStateChanged {
+                CallEvent::PeerVideoStateChanged {
                     state,
                     upgrade_token,
                     ..

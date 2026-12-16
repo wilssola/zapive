@@ -1,6 +1,13 @@
 // Appearance, notification and privacy settings and the PIN.
 use super::*;
 
+// Longest edge of a custom wallpaper; about 4 MB of pixels.
+const WALLPAPER_PX: u32 = 1280;
+
+fn wallpaper_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("wallpaper.bin")
+}
+
 impl Bridge {
     pub(super) fn handle_style(&mut self, style: &str) {
         self.ui.set_theme_style(style.into());
@@ -10,6 +17,18 @@ impl Bridge {
         self.sync_call_theme();
         #[cfg(windows)]
         crate::platform::set_title_bar_theme(self.ui.get_dark_theme(), self.ui.get_glass());
+    }
+
+    // Index 0 is "auto"; the rest follow `material::available`.
+    pub(super) fn handle_material(&mut self, index: i32) {
+        let key = usize::try_from(index - 1)
+            .ok()
+            .and_then(|i| crate::material::available().get(i))
+            .map_or(crate::material::AUTO, |m| m.key());
+        if let Some(vault) = &self.vault {
+            vault.setting_set("window_material", key);
+        }
+        crate::apply_native_backdrop(&self.ui, key);
     }
 
     pub(super) fn handle_notifications(&mut self, enabled: bool) {
@@ -90,8 +109,33 @@ impl Bridge {
             return;
         }
         self.ui.set_graphics_index(index as i32);
+        let restart = crate::gfx::restart_needed(choice, &compiled);
+        self.ui.set_graphics_restart_needed(restart);
+        self.ui.set_restart_prompt(restart);
+    }
+
+    pub(super) fn load_ui_scale(&mut self, percent: u16) {
         self.ui
-            .set_graphics_restart_needed(crate::gfx::restart_needed(choice, &compiled));
+            .set_ui_scale_index(crate::ui_scale::index_of(percent) as i32);
+    }
+
+    // The scale is applied when the window is created, so a new value only
+    // takes effect on the next start. The choice is saved at once; the
+    // prompt compares against the scale this window was started with.
+    pub(super) fn handle_ui_scale(&mut self, index: i32) {
+        let Some(percent) = usize::try_from(index)
+            .ok()
+            .and_then(crate::ui_scale::percent_at)
+        else {
+            return;
+        };
+        if let Some(vault) = &self.vault {
+            vault.setting_set("ui_scale", &percent.to_string());
+        }
+        self.ui.set_ui_scale_index(index);
+        let restart = percent != crate::ui_scale::started_with();
+        self.ui.set_ui_scale_restart_needed(restart);
+        self.ui.set_restart_prompt(restart);
     }
 
     // A hex typed in settings: only a valid #RRGGBB changes anything.
@@ -118,7 +162,45 @@ impl Bridge {
         }
     }
 
+    pub(super) fn pick_wallpaper_image(&mut self) {
+        let Some(key) = self.vault.as_ref().map(|v| v.key_handle()) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .add_filter(t("picker.images"), &["jpg", "jpeg", "png", "webp"])
+                .pick_file();
+            let Some(path) = picked else { return };
+            // Stored sealed, at the size it is shown.
+            let decoded = std::fs::read(&path).ok().and_then(|bytes| {
+                let image = crate::media::decode_bytes(&bytes, WALLPAPER_PX)?;
+                std::fs::write(wallpaper_file(), key.encrypt_bytes(&bytes)).ok()?;
+                Some(image)
+            });
+            ui_apply(move |b| match decoded {
+                Some(image) => b.show_wallpaper_image(image_of(&image)),
+                None => b.message_action_failed(&t("settings.wallpaper.picture_failed")),
+            });
+        });
+    }
+
+    pub(super) fn clear_wallpaper_image(&mut self) {
+        let _ = std::fs::remove_file(wallpaper_file());
+        self.show_wallpaper_image(slint::Image::default());
+    }
+
+    fn show_wallpaper_image(&self, image: slint::Image) {
+        self.ui.global::<crate::Theme>().set_wp_image(image);
+    }
+
     pub(super) fn load_wallpaper(&mut self, vault: &Vault) {
+        if let Some(image) = std::fs::read(wallpaper_file())
+            .ok()
+            .and_then(|sealed| vault.key_handle().decrypt_bytes(&sealed).ok())
+            .and_then(|bytes| crate::media::decode_bytes(&bytes, WALLPAPER_PX))
+        {
+            self.show_wallpaper_image(image_of(&image));
+        }
         let bg = vault
             .setting_get("chat_wallpaper_bg")
             .as_deref()
@@ -161,7 +243,6 @@ impl Bridge {
             }
             "photos" => {
                 self.ui.set_blur_photos(enabled);
-                self.repaint_avatars();
                 "privacy_blur_photos"
             }
             "messages" => {
@@ -188,6 +269,23 @@ impl Bridge {
             "dark" => self.ui.set_dark_theme(true),
             "light" => self.ui.set_dark_theme(false),
             _ => self.ui.set_dark_theme(crate::platform::system_dark()),
+        }
+        // The Windows 10 tint and the Mica variant follow the palette.
+        #[cfg(windows)]
+        {
+            let saved = self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.setting_get("window_material"))
+                .unwrap_or_default();
+            crate::apply_native_backdrop(&self.ui, &saved);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use slint::winit_030::WinitWindowAccessor;
+            self.ui
+                .window()
+                .with_winit_window(|window| crate::platform::set_glass_appearance(window, mode));
         }
         self.sync_call_theme();
         #[cfg(windows)]

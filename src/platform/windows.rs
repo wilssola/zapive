@@ -338,6 +338,12 @@ fn xml_escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+// The system DPI the shell scales apps to (96 at 100%); 0 when unknown.
+pub fn system_dpi() -> u32 {
+    // SAFETY: GetDpiForSystem takes no arguments and only reads process-wide state.
+    unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }
+}
+
 // Whether Windows apps are set to dark mode (defaults dark on error).
 pub fn system_dark() -> bool {
     let out = quiet("reg")
@@ -417,6 +423,47 @@ pub fn unwrap_secret(stored: &str) -> Result<String, String> {
         return String::from_utf8(plain).map_err(|e| e.to_string());
     }
     Err("unknown key wrapping format".into())
+}
+
+pub fn backdrop_version() -> u32 {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    let known = unsafe { RtlGetVersion(&mut version).is_ok() };
+    if known && version.dwMajorVersion >= 10 {
+        version.dwBuildNumber
+    } else {
+        0
+    }
+}
+
+pub fn apply_material(
+    window: &slint::winit_030::winit::window::Window,
+    material: crate::material::Material,
+    dark: bool,
+) -> bool {
+    use crate::material::Material;
+    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
+    // Whatever was there first, so switching does not stack materials.
+    let _ = clear_mica(window);
+    let _ = clear_acrylic(window);
+    // Only Windows 10 reads the tint; Windows 11 brings its own.
+    let tint = if dark {
+        (18, 18, 18, 125)
+    } else {
+        (245, 245, 245, 125)
+    };
+    let applied = match material {
+        Material::Mica => apply_mica(window, Some(dark)),
+        Material::Acrylic => apply_acrylic(window, Some(tint)),
+        _ => return false,
+    };
+    applied
+        .inspect_err(|error| eprintln!("[glass] no system material: {error}"))
+        .is_ok()
 }
 
 #[cfg(test)]
