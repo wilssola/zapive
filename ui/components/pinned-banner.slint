@@ -67,7 +67,7 @@ export component PinnedBanner inherits Rectangle {
                 horizontal-stretch: 1;
                 PrivateText {
                     hidden: Privacy.names && !banner-touch.has-hover;
-                    text: root.current.sender;
+                    value: root.current.sender;
                     ink: Theme.accent-text;
                     font-size: 11.5px;
                     font-weight: 600;
@@ -75,7 +75,7 @@ export component PinnedBanner inherits Rectangle {
                 }
                 PrivateText {
                     hidden: Privacy.messages && !banner-touch.has-hover;
-                    text: root.current.text;
+                    value: root.current.text;
                     ink: Theme.text;
                     font-size: 13px;
                     overflow: elide;

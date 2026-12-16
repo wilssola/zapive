@@ -20,6 +20,70 @@ pub fn install(ui: &crate::AppWindow) {
     use slint::ComponentHandle as _;
     ui.global::<crate::Privacy>()
         .on_blurred(|picture| blurred(&picture));
+    ui.global::<crate::Privacy>()
+        .on_cipher(|text, clear| cipher(&text, clear).into());
+}
+
+// The call window has its own copy of the globals.
+pub fn install_call(window: &crate::CallWindow, photos: bool) {
+    use slint::ComponentHandle as _;
+    let global = window.global::<crate::Privacy>();
+    global.set_photos(photos);
+    global.on_blurred(|picture| blurred(&picture));
+}
+
+// What a hidden text looks like: made-up characters that always come out the
+// same for the same text. `clear` (0 to 1) is how much is already decoded,
+// left to right. Spaces stay, and each character is replaced by one of a
+// similar width so bubbles keep their shape.
+pub fn cipher(text: &str, clear: f32) -> String {
+    let clear = clear.clamp(0.0, 1.0);
+    if clear >= 1.0 {
+        return text.to_string();
+    }
+    let seed = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let shown = (text.chars().count() as f32 * clear) as usize;
+    // The few characters about to be decoded flicker while it happens.
+    let frame = (clear * 24.0) as u64;
+    text.chars()
+        // Joiners and variation selectors would leave stray symbols.
+        .filter(|c| !matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{0300}'..='\u{036f}'))
+        .enumerate()
+        .map(|(i, c)| {
+            if i < shown || c.is_whitespace() {
+                return c;
+            }
+            let tick = if clear > 0.0 && i < shown + 4 {
+                frame
+            } else {
+                0
+            };
+            glyph(c, scramble(seed ^ (i as u64) << 8 ^ tick))
+        })
+        .collect()
+}
+
+fn scramble(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+fn glyph(original: char, roll: u64) -> char {
+    let set: &[u8] = match original {
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '1' | '!' | '|' | ':' | ';' | '.' | ',' => {
+            b"ijlt!;:|"
+        }
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => b"MW@%&",
+        '0'..='9' => b"0123456789",
+        c if c.is_uppercase() => b"ABCDEFGHJKLNPQRSTUVXYZ",
+        c if c.is_lowercase() => b"abcdeghknopqsuvxyz",
+        _ => b"#$%&*+=?<>",
+    };
+    char::from(set[(roll % set.len() as u64) as usize])
 }
 
 // Empty when the source has no pixels, never the source itself.
@@ -69,6 +133,29 @@ fn stand_in(w: u32, h: u32, bytes: &[u8]) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cipher_is_stable_keeps_spaces_and_hides_the_text() {
+        let text = "Meet me at 10, Ana! \u{1f600}";
+        let hidden = cipher(text, 0.0);
+        assert_eq!(hidden, cipher(text, 0.0));
+        assert_eq!(hidden.chars().count(), text.chars().count());
+        assert_ne!(hidden, text);
+        assert!(!hidden.contains("Meet"));
+        assert!(!hidden.contains('\u{1f600}'));
+        for (a, b) in text.chars().zip(hidden.chars()) {
+            assert_eq!(a == ' ', b == ' ');
+        }
+        assert_ne!(hidden, cipher("Meet me at 11, Ana! \u{1f600}", 0.0));
+    }
+
+    #[test]
+    fn decoding_reveals_from_the_left_until_the_text_is_whole() {
+        let text = "abcdefghij";
+        assert!(cipher(text, 0.5).starts_with("abcde"));
+        assert_eq!(cipher(text, 1.0), text);
+        assert_eq!(cipher("", 0.0), "");
+    }
 
     // Left half red, right half blue.
     fn halves(w: u32, h: u32) -> Image {

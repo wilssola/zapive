@@ -496,7 +496,7 @@ export component ForwardLayer inherits ModalLayer {
                                 }
                             }
                             PrivateText {
-                                text: recipient.chat.name;
+                                value: recipient.chat.name;
                                 hidden: Privacy.names && !fwd-touch.has-hover;
                                 ink: Theme.text;
                                 font-size: 15px;

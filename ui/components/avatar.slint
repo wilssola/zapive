@@ -1,12 +1,23 @@
 import { Theme } from "theme.slint";
+import { Privacy } from "privacy-veil.slint";
+
 export component Avatar inherits Rectangle {
     in property <image> src;
     in property <bool> has-image;
     in property <string> initial;
     in property <int> color-idx;
-    in property <bool> privacy-blurred: false;
+    in property <bool> privacy-blurred: Privacy.photos;
     in property <bool> privacy-reveal: false;
     in property <bool> demo-reveal: false;
+    // Set from a change handler: the content's size feeds the layout, so
+    // binding to the position would loop.
+    property <bool> hovered;
+    property <bool> under: Privacy.pointer-x >= self.absolute-position.x
+        && Privacy.pointer-x < self.absolute-position.x + self.width
+        && Privacy.pointer-y >= self.absolute-position.y
+        && Privacy.pointer-y < self.absolute-position.y + self.height;
+    changed under => { root.hovered = self.under; }
+    property <bool> veiled: root.privacy-blurred && !root.privacy-reveal && !root.demo-reveal && !root.hovered;
     property <[color]> avatar-colors: [#6bcbef, #e17ab0, #91ab01, #f05d4d, #ffbc38, #8b7add, #02a698, #ee6e51];
 
     border-radius: self.width / 2;
@@ -19,8 +30,17 @@ export component Avatar inherits Rectangle {
         height: parent.height;
         image-fit: cover;
     }
+    // The real picture stays underneath: the blurred one fades off it.
+    if root.has-image && root.privacy-blurred: Image {
+        source: Privacy.blurred(root.src);
+        width: parent.width;
+        height: parent.height;
+        image-fit: cover;
+        opacity: root.veiled ? 1 : 0;
+        animate opacity { duration: 220ms; easing: ease-out; }
+    }
     // Blurred: keep the colour (tells contacts apart), hide the letter.
-    if !self.has-image && !(root.privacy-blurred && !root.privacy-reveal && !root.demo-reveal): Text {
+    if !self.has-image && !root.veiled: Text {
         text: root.initial;
         color: white;
         font-size: root.width * 0.4;

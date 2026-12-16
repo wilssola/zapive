@@ -9,6 +9,14 @@ export global Privacy {
     in-out property <bool> media;
     // The blurred stand-in of a picture, built by the host.
     pure callback blurred(image) -> image;
+    // The fake cipher of a text, `clear` of it already decoded (0 to 1).
+    pure callback cipher(string, float) -> string;
+    // Where the pointer is, so anything hidden can tell it is under it.
+    in-out property <length> pointer-x: -1px;
+    in-out property <length> pointer-y: -1px;
+    public pure function veil(value: string, clear: float) -> string {
+        return clear >= 1 ? value : root.cipher(value, clear);
+    }
 }
 
 // One hidden line of text: word-shaped smudges, each with a soft halo so it
@@ -86,16 +94,23 @@ export component PrivacyVeil inherits Rectangle {
     }
 }
 
-// A line of text that disappears from the screen, and from screen readers,
-// while `hidden`.
+// A line of text that shows as cipher while `hidden`, and decodes itself
+// when the pointer reaches it. Screen readers hear neither.
 export component PrivateText inherits Text {
+    in property <string> value;
     in property <bool> hidden;
     in property <brush> ink: Theme.text;
-    color: root.hidden ? transparent : root.ink;
-    accessible-label: root.hidden ? @tr("privacy.hidden") : self.text;
-    if root.hidden: PrivacyVeil {
-        x: 0;
-        width: min(parent.width, max(48px, parent.width * 0.7));
-        height: parent.height;
-    }
+    // Set from a change handler: the content's size feeds the layout, so
+    // binding to the position would loop.
+    property <bool> hovered;
+    property <bool> under: Privacy.pointer-x >= self.absolute-position.x
+        && Privacy.pointer-x < self.absolute-position.x + self.width
+        && Privacy.pointer-y >= self.absolute-position.y
+        && Privacy.pointer-y < self.absolute-position.y + self.height;
+    changed under => { root.hovered = self.under; }
+    property <float> clear: !root.hidden || root.hovered ? 1 : 0;
+    animate clear { duration: 450ms; easing: ease-out; }
+    text: Privacy.veil(root.value, root.clear);
+    color: root.ink;
+    accessible-label: root.hidden ? @tr("privacy.hidden") : root.value;
 }

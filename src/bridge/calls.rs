@@ -225,10 +225,12 @@ impl Bridge {
         });
         self.queue_avatar(&jid);
         let dark = self.ui.get_dark_theme();
+        let photos = self.ui.get_blur_photos();
         let Some(win) = self.call_window() else {
             return;
         };
         // The call window carries its own copy of the theme global.
+        crate::privacy::install_call(&win, photos);
         win.set_dark_theme(dark);
         win.set_glass(self.main_glass());
         win.set_state(state.into());

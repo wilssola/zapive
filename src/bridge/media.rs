@@ -55,45 +55,10 @@ pub(super) fn touch_lru(
 impl Bridge {
     // ---- media (results arrive from the tokio side) ----
 
-    // With "blur photos" on, every face handed to the UI is the cheap
-    // pre-blurred stand-in, so the UI never runs a per-frame blur for it.
+    // The picture as it is: hiding it is the Avatar component's job, so the
+    // pointer can bring it back.
     pub(super) fn avatar_for(&self, jid: &str) -> Option<slint::Image> {
-        let real = self.avatars.get(jid).cloned().flatten();
-        if !self.ui.get_blur_photos() {
-            return real;
-        }
-        // Never fall back to the real face while the veil is on.
-        self.avatar_blurs
-            .get(jid)
-            .cloned()
-            .or_else(|| real.as_ref().map(privacy_blurred_image))
-    }
-
-    // Re-pushes every known face, e.g. after "blur photos" was toggled, so
-    // rows switch between the real and the pre-blurred picture.
-    pub(super) fn repaint_avatars(&mut self) {
-        let jids: Vec<String> = self
-            .avatars
-            .iter()
-            .filter(|(_, image)| image.is_some())
-            .map(|(jid, _)| jid.clone())
-            .collect();
-        if !self.ui.get_blur_photos() {
-            self.avatar_blurs.clear();
-        }
-        for jid in jids {
-            if self.ui.get_blur_photos()
-                && let Some(Some(real)) = self.avatars.get(&jid)
-            {
-                self.avatar_blurs
-                    .insert(jid.clone(), privacy_blurred_image(real));
-            }
-            if let Some(image) = self.avatar_for(&jid) {
-                self.patch_avatar_everywhere(&jid, &image);
-            }
-        }
-        self.refresh_chats();
-        self.refresh_message_details();
+        self.avatars.get(jid).cloned().flatten()
     }
 
     pub(super) fn queue_avatar(&mut self, jid: &str) {
@@ -122,7 +87,6 @@ impl Bridge {
 
     fn forget_avatar(&mut self, jid: &str) {
         self.avatars.remove(jid);
-        self.avatar_blurs.remove(jid);
         self.requested_avatars.remove(jid);
         // The row holds its own handle to the picture.
         for i in 0..self.chats_model.row_count() {
@@ -142,12 +106,6 @@ impl Bridge {
             (Some(decoded), _) => {
                 let image = image_of(&decoded);
                 self.avatars.insert(jid.to_string(), Some(image.clone()));
-                if self.ui.get_blur_photos() {
-                    self.avatar_blurs
-                        .insert(jid.to_string(), privacy_blurred_of(&decoded));
-                } else {
-                    self.avatar_blurs.remove(jid);
-                }
                 if jid != self.self_jid {
                     for old in touch_lru(&mut self.avatar_order, jid, AVATAR_CACHE_MAX) {
                         self.forget_avatar(&old);

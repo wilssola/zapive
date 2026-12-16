@@ -152,7 +152,7 @@ export component StarredLayer inherits ModalLayer {
                             HorizontalLayout {
                                 spacing: 8px;
                                 PrivateText {
-                                    text: item.chat-name;
+                                    value: item.chat-name;
                                     hidden: Privacy.names && !row-touch.has-hover;
                                     ink: Theme.text;
                                     font-size: 14px;
@@ -167,7 +167,7 @@ export component StarredLayer inherits ModalLayer {
                                 }
                             }
                             PrivateText {
-                                text: item.sender;
+                                value: item.sender;
                                 hidden: Privacy.names && !row-touch.has-hover;
                                 ink: Theme.accent-text;
                                 font-size: 12px;
@@ -183,7 +183,7 @@ export component StarredLayer inherits ModalLayer {
                                     y: 3px;
                                 }
                                 PrivateText {
-                                    text: item.text;
+                                    value: item.text;
                                     hidden: Privacy.messages && !row-touch.has-hover;
                                     ink: Theme.text-dim;
                                     font-size: 13px;

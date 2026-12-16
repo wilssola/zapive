@@ -138,7 +138,6 @@ pub struct Bridge {
     // Media caches (pixels live UI-side; files live encrypted on disk).
     avatars: HashMap<String, Option<slint::Image>>,
     // Privacy-blur stand-ins of `avatars`, same keys.
-    avatar_blurs: HashMap<String, slint::Image>,
     // Least recently stored first; bounds `avatars`.
     avatar_order: std::collections::VecDeque<String>,
     // First visible chat row and how many fit.
