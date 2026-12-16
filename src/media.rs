@@ -5,7 +5,7 @@ use crate::paths::media_cache;
 use crate::vault::KeyHandle;
 use image::AnimationDecoder as _;
 use image::imageops;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use whatsapp_rust::waproto::whatsapp as wa;
 
 // A decoded bitmap ready to become a slint::Image on the UI thread.
@@ -64,16 +64,25 @@ pub fn cache_path(id: &str, mimetype: &str) -> PathBuf {
 // (and a prefix for stickers and link pictures); they are renamed into
 // the current scheme once, at boot.
 pub fn migrate_cache() {
-    let dir = media_cache();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
+    let moved = migrate_dir(&media_cache());
+    if moved > 0 {
+        println!("[media] renamed {moved} cached file(s) into the current scheme");
+    }
+}
+
+// The cache holds tens of thousands of files and this runs on the interface
+// thread, so it must not ask the disk about each one: the directory listing
+// already says what every entry is.
+fn migrate_dir(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
     };
     let mut moved = 0;
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
+        let path = entry.path();
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
@@ -96,9 +105,7 @@ pub fn migrate_cache() {
             moved += 1;
         }
     }
-    if moved > 0 {
-        println!("[media] renamed {moved} cached file(s) into the current scheme");
-    }
+    moved
 }
 
 // The downloadable part of a message, if any.
@@ -1014,6 +1021,22 @@ pub fn sticker_frames(data: &[u8], box_dim: u32, cap: usize) -> Vec<Decoded> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn legacy_cache_names_move_once_and_folders_stay() {
+        let dir = std::env::temp_dir().join(format!("zapive-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.jpg")).unwrap();
+        for name in ["stk_a.webp", "b.ogg", "c.photo"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert_eq!(migrate_dir(&dir), 2);
+        for name in ["a.sticker", "b.audio", "c.photo", "folder.jpg"] {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        assert_eq!(migrate_dir(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // A 4x4 animation whose header asks for an opaque black background, like
     // some stickers do: a full red frame that clears itself, then a 2x2 one.
     fn partial_frame_webp() -> Vec<u8> {
@@ -1069,6 +1092,30 @@ mod tests {
         let clear = tile.pixels().filter(|p| p[3] < 32).count();
         assert!(clear > tile.len() / 8, "{clear} clear pixels");
         assert!(tile.pixels().any(|p| p[3] > 200));
+    }
+
+    // The tile repeats, so a drawing that leaves one edge has to come back
+    // in on the opposite one.
+    #[test]
+    fn the_wallpaper_tile_wraps_around_its_edges() {
+        let tile = image::load_from_memory(include_bytes!("../ui/wallpaper-tile.png"))
+            .unwrap()
+            .to_rgba8();
+        let (w, h) = tile.dimensions();
+        let inked = |x: u32, y: u32| tile.get_pixel(x % w, y % h)[3] > 40;
+        let near = |x: u32, y: u32| (0..7).any(|d| (0..3).any(|e| inked(x + w - e, y + h + d - 3)));
+        let near_row =
+            |x: u32, y: u32| (0..7).any(|d| (0..3).any(|e| inked(x + w + d - 3, y + h - e)));
+        let left: Vec<u32> = (0..h).filter(|&y| inked(0, y)).collect();
+        let top: Vec<u32> = (0..w).filter(|&x| inked(x, 0)).collect();
+        // A tile whose drawings stop short of the edges shows as a grid.
+        assert!(left.len() + top.len() > 40, "the edges are left blank");
+        let cut = left.iter().filter(|&&y| !near(w - 1, y)).count()
+            + top.iter().filter(|&&x| !near_row(x, h - 1)).count();
+        assert!(
+            cut * 10 <= left.len() + top.len(),
+            "{cut} strokes end at an edge"
+        );
     }
 
     #[test]

@@ -2222,7 +2222,16 @@ impl Store {
     }
 
     pub fn save_checked(&mut self, vault: &Vault) -> Result<(), String> {
+        let started = std::time::Instant::now();
+        let chats = self.dirty_jids.len();
+        let messages: usize = self
+            .dirty_jids
+            .iter()
+            .filter_map(|jid| self.messages.get(jid))
+            .map(Vec::len)
+            .sum();
         self.flush_history(vault)?;
+        let history = started.elapsed();
         vault.set_checked("store:chats", &to_json(&self.chats))?;
         vault.set_checked("store:drafts", &to_json(&self.drafts))?;
         vault.set_checked("store:contacts", &to_json(&self.contacts))?;
@@ -2259,6 +2268,14 @@ impl Store {
         }
         self.flush_history(vault)?;
         self.search.save_to(vault);
+        // Counts and times only: nothing about who or what.
+        if started.elapsed().as_millis() >= 100 {
+            log::info!(
+                "[save] history {} ms ({messages} messages of {chats} chats), all {} ms",
+                history.as_millis(),
+                started.elapsed().as_millis()
+            );
+        }
         Ok(())
     }
 
@@ -2285,28 +2302,36 @@ impl Store {
     }
 
     pub fn index_from_vault(&mut self, vault: &Vault, jid: &str) {
-        let jid = self.canon_owned(jid);
-        let mut cursor: Option<(i64, String)> = None;
-        loop {
-            let Ok(page) = vault.history_page(
-                &jid,
-                cursor.as_ref().map(|(ts, id)| (*ts, id.as_str())),
-                100,
-            ) else {
-                return;
-            };
-            let live: Vec<StoredMessage> = page
-                .iter()
-                .filter(|m| !self.pending_removals.contains(&(jid.clone(), m.id.clone())))
-                .cloned()
-                .collect();
-            self.search.add_all(&jid, &live);
-            if page.len() < 100 {
-                break;
-            }
-            cursor = page.first().map(|m| (m.timestamp, m.id.clone()));
+        let mut cursor = None;
+        while let Ok(Some(next)) = self.index_page(vault, jid, cursor.as_ref(), 100) {
+            cursor = Some(next);
         }
-        self.search.mark_complete(&jid);
+    }
+
+    // Indexes the `size` messages before `cursor`. Returns where to go on
+    // from, or None once the whole chat is in the index.
+    pub fn index_page(
+        &mut self,
+        vault: &Vault,
+        jid: &str,
+        cursor: Option<&(i64, String)>,
+        size: usize,
+    ) -> Result<Option<(i64, String)>, String> {
+        let jid = self.canon_owned(jid);
+        let page = vault.history_page(&jid, cursor.map(|(ts, id)| (*ts, id.as_str())), size)?;
+        let live: Vec<StoredMessage> = page
+            .iter()
+            .filter(|m| !self.pending_removals.contains(&(jid.clone(), m.id.clone())))
+            .cloned()
+            .collect();
+        self.search.add_all(&jid, &live);
+        match page.first() {
+            Some(first) if page.len() >= size => Ok(Some((first.timestamp, first.id.clone()))),
+            _ => {
+                self.search.mark_complete(&jid);
+                Ok(None)
+            }
+        }
     }
 
     pub fn load_from(&mut self, vault: &Vault) {
@@ -3275,6 +3300,37 @@ mod tests {
         store.save_checked(&vault).unwrap();
         assert_eq!(store.search.search("reuniao", Some(jid), 1000).len(), 40);
         crate::paths::remove_db(&path);
+        crate::paths::remove_db(&search_path);
+    }
+
+    #[test]
+    fn a_chat_is_indexed_a_slice_at_a_time() {
+        let search_path =
+            std::env::temp_dir().join(format!("zapive_slices_search_{}.db", std::process::id()));
+        crate::paths::remove_db(&search_path);
+        let mut vault = Vault::open_at(":memory:").unwrap();
+        vault.open().unwrap();
+        let rows: Vec<_> = (1..=60)
+            .map(|n| {
+                let mut m = history_message("chat", n);
+                m.text = format!("reuniao {n}");
+                m
+            })
+            .collect();
+        vault.history_commit(&rows, &[], &[], &[]).unwrap();
+        let mut store = Store::default();
+        store.search.open_at(&vault, &search_path);
+        let mut cursor = store.index_page(&vault, "chat", None, 25).unwrap();
+        assert_eq!(store.search.search("reuniao", None, 1000).len(), 25);
+        assert!(!store.search.has_chat("chat"));
+        let mut slices = 1;
+        while let Some(at) = cursor {
+            cursor = store.index_page(&vault, "chat", Some(&at), 25).unwrap();
+            slices += 1;
+        }
+        assert_eq!(slices, 3);
+        assert_eq!(store.search.search("reuniao", None, 1000).len(), 60);
+        assert!(store.search.has_chat("chat"));
         crate::paths::remove_db(&search_path);
     }
 

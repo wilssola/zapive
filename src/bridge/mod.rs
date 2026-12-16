@@ -22,6 +22,7 @@ use crate::{
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::panic::Location;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 use whatsapp_rust::proto_helpers::MessageExt as _;
@@ -317,6 +318,7 @@ pub struct Bridge {
     video_muted: bool,
     // Keeps one-shot timers alive until they fire.
     oneshots: Vec<slint::Timer>,
+    backfill: Option<incoming::Backfill>,
 }
 
 thread_local! {
@@ -325,14 +327,17 @@ thread_local! {
 
 // Runs a closure against the Bridge on the UI thread, from any thread.
 // Dropped silently if the app is shutting down.
+#[track_caller]
 pub fn ui_apply(f: impl FnOnce(&mut Bridge) + Send + 'static) {
-    let _ = slint::invoke_from_event_loop(move || apply_now(f));
+    let at = Location::caller();
+    let _ = slint::invoke_from_event_loop(move || apply_at(at, f));
 }
 
 // WhatsApp events: the client connects (and receives) while the vault is
 // still locked behind the PIN screen, but the store isn't loaded yet —
 // processing an event then would build on empty state and a later save
 // would clobber the vault. Park them and let boot replay in order.
+#[track_caller]
 pub fn wa_apply(f: impl FnOnce(&mut Bridge) + Send + 'static) {
     wa_apply_at(
         crate::wa::SESSION_EPOCH.load(std::sync::atomic::Ordering::SeqCst),
@@ -343,7 +348,9 @@ pub fn wa_apply(f: impl FnOnce(&mut Bridge) + Send + 'static) {
 // `epoch` is the session the work came from. The bridge holds one
 // account's conversations at a time, so anything produced under another
 // epoch than the one it has loaded is for a store that is not here.
+#[track_caller]
 pub fn wa_apply_at(epoch: u64, f: impl FnOnce(&mut Bridge) + Send + 'static) {
+    let at = Location::caller();
     let _ = slint::invoke_from_event_loop(move || {
         BRIDGE.with(|cell| {
             if let Some(bridge) = cell.borrow_mut().as_mut() {
@@ -358,33 +365,59 @@ pub fn wa_apply_at(epoch: u64, f: impl FnOnce(&mut Bridge) + Send + 'static) {
                     }
                     bridge.locked_backlog.push(Box::new(f));
                 } else {
-                    f(bridge);
+                    run_timed(bridge, at, f);
                 }
             }
         });
     });
 }
 
+#[track_caller]
 pub(super) fn apply_now(f: impl FnOnce(&mut Bridge)) {
+    apply_at(Location::caller(), f);
+}
+
+fn apply_at(at: &'static Location<'static>, f: impl FnOnce(&mut Bridge)) {
     BRIDGE.with(|cell| {
         if let Some(bridge) = cell.borrow_mut().as_mut() {
-            f(bridge);
+            run_timed(bridge, at, f);
         }
     });
+}
+
+// Work queued here runs on the interface thread, so anything slow is a
+// visible freeze. The warning names the line that queued the work.
+const SLOW_TASK: Duration = Duration::from_millis(200);
+
+fn run_timed(bridge: &mut Bridge, at: &Location<'_>, f: impl FnOnce(&mut Bridge)) {
+    let started = std::time::Instant::now();
+    f(bridge);
+    let took = started.elapsed();
+    if took >= SLOW_TASK {
+        log::warn!(
+            "[ui] blocked {} ms in work queued at {}:{}",
+            took.as_millis(),
+            at.file(),
+            at.line()
+        );
+    }
 }
 
 // UI callbacks can fire synchronously from inside a Bridge method (e.g. a
 // scroll write triggering load-older); deferring one tick avoids the
 // re-entrant borrow.
+#[track_caller]
 pub(super) fn defer(f: impl FnOnce(&mut Bridge) + 'static) {
     defer_after(Duration::ZERO, f);
 }
 
+#[track_caller]
 pub(super) fn defer_after(delay: Duration, f: impl FnOnce(&mut Bridge) + 'static) {
+    let at = Location::caller();
     let cell = RefCell::new(Some(f));
     slint::Timer::single_shot(delay, move || {
         if let Some(f) = cell.borrow_mut().take() {
-            apply_now(f);
+            apply_at(at, f);
         }
     });
 }
@@ -392,7 +425,9 @@ pub(super) fn defer_after(delay: Duration, f: impl FnOnce(&mut Bridge) + 'static
 impl Bridge {
     // ---- helpers ----
 
+    #[track_caller]
     pub(super) fn once(&mut self, ms: u64, f: impl FnOnce(&mut Bridge) + 'static) {
+        let at = Location::caller();
         let timer = slint::Timer::default();
         let cell = RefCell::new(Some(f));
         timer.start(
@@ -400,7 +435,7 @@ impl Bridge {
             Duration::from_millis(ms),
             move || {
                 if let Some(f) = cell.borrow_mut().take() {
-                    apply_now(f);
+                    apply_at(at, f);
                 }
             },
         );

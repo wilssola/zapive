@@ -8,14 +8,21 @@ impl Bridge {
 
     // Called from main once the vault is open (or right away without PIN).
     pub fn boot(&mut self, vault: Vault, registered: bool) {
+        let mut clock = std::time::Instant::now();
+        let mut step = |name: &str| {
+            log::info!("[boot] {name}: {} ms", clock.elapsed().as_millis());
+            clock = std::time::Instant::now();
+        };
         crate::media::clean_tmp();
         crate::media::migrate_cache();
+        step("media cache");
         // main opened this account's session and pointed the vault at it.
         self.account = vault.account();
         self.registered = registered;
         let known: Vec<String> = vault.accounts().into_iter().map(|a| a.id).collect();
         crate::paths::sweep_accounts(&known);
         self.store.load_from(&vault);
+        step("store");
         // Known from the last run, so own rows have a face before the
         // connection comes up.
         if let Some(me) = vault
@@ -60,6 +67,7 @@ impl Bridge {
             .set_blur_messages(vault.setting_get("privacy_blur_messages").as_deref() == Some("1"));
         self.ui
             .set_blur_media(vault.setting_get("privacy_blur_media").as_deref() == Some("1"));
+        step("settings");
         self.vault = Some(vault);
         self.load_translation_settings();
         self.load_mcp();
@@ -75,9 +83,11 @@ impl Bridge {
             .set_pin_set(self.vault.as_ref().is_some_and(|v| v.has_pin()));
         self.ui
             .set_screen(if registered { "main" } else { "login" }.into());
+        step("services and outbox");
         self.refresh_accounts();
         self.refresh_labels();
         self.refresh_chats();
+        step("chat list");
         // Nothing to wait for on the login screen or when the stored chat
         // list is already on screen. A paired account with nothing stored
         // (first run, or closed mid-sync) shows the sync page instead.
@@ -93,12 +103,14 @@ impl Bridge {
         self.finish_loading();
         self.refresh_statuses();
         self.refresh_calls();
+        step("statuses and calls");
         // Chats stored before the search index existed get indexed from
         // the vault in the background, a few at a time.
         self.once(4000, |b| b.index_backfill());
         // Before any call can start, so the first one already uses the
         // devices the user picked.
         self.load_devices();
+        step("devices");
         self.wa.send(Cmd::Start);
         // Events that arrived while the PIN screen was up.
         for f in std::mem::take(&mut self.locked_backlog) {

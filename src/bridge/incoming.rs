@@ -112,38 +112,71 @@ pub(super) fn typing_participants(members: &HashMap<String, (u64, String)>) -> (
     (participants, extra)
 }
 
+const BACKFILL_SLICE: usize = 25;
+
+// The chats still to be indexed for search, and how far into the first.
+pub(super) struct Backfill {
+    epoch: u64,
+    chats: std::collections::VecDeque<String>,
+    cursor: Option<(i64, String)>,
+}
+
 impl Bridge {
     // Indexes cold chats that have messages on disk but no index yet;
     // a handful per tick so the UI never notices.
+    // Runs on the interface thread, so it takes one small slice at a time
+    // and leaves a gap for input and drawing before the next.
     pub(super) fn index_backfill(&mut self) {
         let Some(vault) = self.vault.take() else {
             return;
         };
-        let mut seen = HashSet::new();
-        let pending: Vec<String> = self
-            .store
-            .chats
-            .keys()
-            .cloned()
-            .chain(
-                vault
-                    .keys("store:msgs:")
-                    .into_iter()
-                    .map(|k| k["store:msgs:".len()..].to_string()),
-            )
-            .map(|jid| self.store.canon_owned(&jid))
-            .filter(|jid| seen.insert(jid.clone()) && !self.store.search.has_chat(jid))
-            .take(6)
-            .collect();
-        for jid in &pending {
-            self.store.index_from_vault(&vault, jid);
+        let epoch = self.epoch;
+        // The list of chats is built once per session: rebuilding it each
+        // time would cost a vault scan and retry a chat that cannot be read.
+        if self.backfill.as_ref().is_none_or(|job| job.epoch != epoch) {
+            let mut seen = HashSet::new();
+            let chats = self
+                .store
+                .chats
+                .keys()
+                .cloned()
+                .chain(
+                    vault
+                        .keys("store:msgs:")
+                        .into_iter()
+                        .map(|k| k["store:msgs:".len()..].to_string()),
+                )
+                .map(|jid| self.store.canon_owned(&jid))
+                .filter(|jid| seen.insert(jid.clone()) && !self.store.search.has_chat(jid))
+                .collect();
+            self.backfill = Some(Backfill {
+                epoch,
+                chats,
+                cursor: None,
+            });
         }
-        if !pending.is_empty() {
-            self.store.search.save_to(&vault);
+        let mut more = false;
+        if let Some(job) = self.backfill.as_mut()
+            && let Some(jid) = job.chats.front().cloned()
+        {
+            match self
+                .store
+                .index_page(&vault, &jid, job.cursor.as_ref(), BACKFILL_SLICE)
+            {
+                Ok(Some(next)) => job.cursor = Some(next),
+                Ok(None) | Err(_) => {
+                    job.chats.pop_front();
+                    job.cursor = None;
+                }
+            }
+            more = !job.chats.is_empty();
+            if !more {
+                self.store.search.save_to(&vault);
+            }
         }
         self.vault = Some(vault);
-        if !pending.is_empty() {
-            self.once(250, |b| b.index_backfill());
+        if more {
+            self.once(80, |b| b.index_backfill());
         }
     }
 

@@ -292,6 +292,7 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         video_volume: 1.0,
         video_muted: false,
         oneshots: Vec::new(),
+        backfill: None,
     };
     BRIDGE.with(|cell| *cell.borrow_mut() = Some(bridge));
     apply_now(|b| b.load_graphics_choice(crate::gfx::read_choice(&crate::paths::data_dir())));
