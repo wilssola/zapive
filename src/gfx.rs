@@ -9,10 +9,11 @@ pub enum GfxChoice {
     Software,
     FemtoVg,
     FemtoVgWgpu,
+    Vello,
 }
 
 impl GfxChoice {
-    pub const ALL: [GfxChoice; 7] = [
+    pub const ALL: [GfxChoice; 8] = [
         GfxChoice::Auto,
         GfxChoice::Wgpu,
         GfxChoice::Skia,
@@ -20,6 +21,7 @@ impl GfxChoice {
         GfxChoice::Software,
         GfxChoice::FemtoVg,
         GfxChoice::FemtoVgWgpu,
+        GfxChoice::Vello,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -31,6 +33,7 @@ impl GfxChoice {
             Self::Software => "software",
             Self::FemtoVg => "femtovg",
             Self::FemtoVgWgpu => "femtovg-wgpu",
+            Self::Vello => "vello",
         }
     }
 
@@ -43,6 +46,7 @@ impl GfxChoice {
             "software" => Some(Self::Software),
             "femtovg" => Some(Self::FemtoVg),
             "femtovg-wgpu" => Some(Self::FemtoVgWgpu),
+            "vello" => Some(Self::Vello),
             _ => None,
         }
     }
@@ -57,6 +61,7 @@ pub struct Compiled {
     pub software: bool,
     pub femtovg: bool,
     pub femtovg_wgpu: bool,
+    pub vello: bool,
 }
 
 impl Compiled {
@@ -73,6 +78,7 @@ impl Compiled {
             software: true,
             femtovg: true,
             femtovg_wgpu: true,
+            vello: true,
         }
     }
 
@@ -86,12 +92,13 @@ impl Compiled {
             software: false,
             femtovg: false,
             femtovg_wgpu: false,
+            vello: false,
         }
     }
 }
 
 #[cfg(test)]
-pub const VALID_RENDERER_NAMES: [&str; 7] = [
+pub const VALID_RENDERER_NAMES: [&str; 8] = [
     "skia",
     "skia-opengl",
     "skia-wgpu",
@@ -99,6 +106,7 @@ pub const VALID_RENDERER_NAMES: [&str; 7] = [
     "software",
     "femtovg",
     "femtovg-wgpu",
+    "vello",
 ];
 
 pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
@@ -112,6 +120,7 @@ pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
             GfxChoice::Software => compiled.software,
             GfxChoice::FemtoVg => compiled.femtovg,
             GfxChoice::FemtoVgWgpu => compiled.femtovg_wgpu,
+            GfxChoice::Vello => compiled.vello,
         })
         .collect()
 }
@@ -139,6 +148,7 @@ pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
         GfxChoice::Software => Some("software"),
         GfxChoice::FemtoVg => Some("femtovg"),
         GfxChoice::FemtoVgWgpu => Some("femtovg-wgpu"),
+        GfxChoice::Vello => Some("vello"),
     };
     let mut chain = vec![first];
     for candidate in [Some("skia-software"), Some("software")] {
@@ -267,6 +277,7 @@ pub fn label_key(choice: GfxChoice) -> &'static str {
         GfxChoice::Software => "settings.graphics.software",
         GfxChoice::FemtoVg => "settings.graphics.femtovg",
         GfxChoice::FemtoVgWgpu => "settings.graphics.femtovg_wgpu",
+        GfxChoice::Vello => "settings.graphics.vello",
     }
 }
 
@@ -293,6 +304,7 @@ pub fn choice_for_attempt(attempt: Attempt) -> GfxChoice {
         Some("skia-opengl") => GfxChoice::OpenGl,
         Some("femtovg") => GfxChoice::FemtoVg,
         Some("femtovg-wgpu") => GfxChoice::FemtoVgWgpu,
+        Some("vello") => GfxChoice::Vello,
         Some(_) => GfxChoice::Software,
     }
 }
@@ -350,7 +362,7 @@ mod tests {
             " ",
             "directx",
             "skia-wgpu",
-            "vello",
+            "cairo",
             "femtovg-gl",
             "1",
             "skia\0",
@@ -389,7 +401,7 @@ mod tests {
             "{",
             r#"{"renderer":"#,
             r#"{"renderer":"directx"}"#,
-            r#"{"renderer":"vello"}"#,
+            r#"{"renderer":"cairo"}"#,
             r#"{"renderer":42}"#,
             r#"{"other":"skia"}"#,
             "[]",
@@ -419,7 +431,8 @@ mod tests {
                 GfxChoice::OpenGl,
                 GfxChoice::Software,
                 GfxChoice::FemtoVg,
-                GfxChoice::FemtoVgWgpu
+                GfxChoice::FemtoVgWgpu,
+                GfxChoice::Vello
             ]
         );
     }
@@ -440,7 +453,8 @@ mod tests {
                 GfxChoice::Skia,
                 GfxChoice::Software,
                 GfxChoice::FemtoVg,
-                GfxChoice::FemtoVgWgpu
+                GfxChoice::FemtoVgWgpu,
+                GfxChoice::Vello
             ]
         );
     }

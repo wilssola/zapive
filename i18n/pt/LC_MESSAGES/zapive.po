@@ -2434,6 +2434,9 @@ msgstr "Software"
 msgid "settings.graphics.femtovg"
 msgstr "FemtoVG"
 
+msgid "settings.graphics.vello"
+msgstr "Vello"
+
 msgid "settings.graphics.femtovg_wgpu"
 msgstr "FemtoVG WGPU"
 
