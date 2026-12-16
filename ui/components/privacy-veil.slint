@@ -1,35 +1,101 @@
 import { Theme } from "theme.slint";
 
-// Privacy mask drawn without any blur: an opaque cover in the surface colour
-// with soft "text-line" bars, so the shape of the content stays visible but
-// nothing can be read. A backdrop blur here was recomputed in software on
-// every frame for every visible row; this is a few plain fills.
-// Only instantiate it while the content is hidden; placed last in its
-// parent it is a passive overlay and earlier hit targets still get input.
+// Which kinds of content are hidden. A global, so every surface that shows a
+// name, a message or a picture can honour it without plumbing properties.
+export global Privacy {
+    in-out property <bool> names;
+    in-out property <bool> photos;
+    in-out property <bool> messages;
+    in-out property <bool> media;
+    // The blurred stand-in of a picture, built by the host.
+    pure callback blurred(image) -> image;
+}
+
+// One hidden line of text: word-shaped smudges, each with a soft halo so it
+// reads as out of focus. A real blur would be recomputed in software on every
+// frame for every visible row; these are plain fills.
+component Smudge inherits Rectangle {
+    for word in [
+        { at: 0.0, span: 0.36 },
+        { at: 0.40, span: 0.22 },
+        { at: 0.66, span: 0.30 },
+    ]: Rectangle {
+        x: root.width * word.at;
+        width: root.width * word.span;
+        height: parent.height;
+        border-radius: self.height / 2;
+        background: Theme.text-dim.with-alpha(0.12);
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: max(0px, parent.width - 4px);
+            height: max(0px, parent.height - 4px);
+            border-radius: self.height / 2;
+            background: Theme.text-dim.with-alpha(0.26);
+        }
+    }
+}
+
+// Privacy mask drawn over content that is hidden. Placed last in its parent it
+// is a passive overlay, so earlier hit targets still get input.
 export component PrivacyVeil inherits Rectangle {
     in property <bool> active: true;
     in property <color> tint: Theme.panel;
     in property <length> radius: 0px;
-    // Kept for call sites; larger means a media cover rather than text bars.
+    // Kept for call sites; larger means a media cover rather than text.
     in property <length> blur: 8px;
-    property <bool> media: root.blur > 12px;
     // A cover hides everything beneath (bubbles, media); a text veil sits
     // over text its owner already made transparent.
     in property <bool> cover: false;
-    property <length> bar: min(10px, max(4px, root.height * 0.42));
+    // The picture underneath, when there is one: it is shown blurred.
+    in property <image> picture;
+    property <bool> pictured: root.picture.width > 0;
+    property <bool> media: root.blur > 12px || root.pictured || (root.cover && root.height >= 120px);
+    property <length> bar: min(12px, max(6px, root.height * 0.5));
     property <int> lines: root.media ? 0 : max(1, min(3, (root.height / 22px).floor()));
     visible: root.active;
     border-radius: root.radius;
     clip: true;
-    // Text sites make their own text transparent and keep this see-through
-    // (glass); media and bubbles get an opaque cover.
-    background: root.media || root.cover ? root.tint.with-alpha(1) : root.tint.with-alpha(0.35);
-    for i in root.lines: Rectangle {
+    background: root.media
+        ? @linear-gradient(135deg, root.tint.with-alpha(1) 0%, root.tint.with-alpha(1).mix(Theme.accent, 0.86) 100%)
+        : root.cover ? root.tint.with-alpha(1) : transparent;
+    for i in root.lines: Smudge {
         x: 2px;
         y: (root.height - root.lines * (root.bar + 6px) + 6px) / 2 + i * (root.bar + 6px);
         width: (root.width - 4px) * (i == root.lines - 1 && root.lines > 1 ? 0.6 : 1);
         height: root.bar;
-        border-radius: root.bar / 2;
-        background: Theme.text-dim.with-alpha(0.28);
+    }
+    if root.active && root.pictured: Image {
+        source: Privacy.blurred(root.picture);
+        width: parent.width;
+        height: parent.height;
+        image-fit: fill;
+    }
+    // Says why the picture is out of focus, where there is room for it.
+    if root.media && root.width >= 72px && root.height >= 72px: Rectangle {
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        background: root.pictured ? #00000055 : Theme.text-dim.with-alpha(0.18);
+        Image {
+            source: @image-url("../icons/eye.svg");
+            width: 22px;
+            height: 22px;
+            colorize: root.pictured ? white : Theme.text-dim;
+        }
+    }
+}
+
+// A line of text that disappears from the screen, and from screen readers,
+// while `hidden`.
+export component PrivateText inherits Text {
+    in property <bool> hidden;
+    in property <brush> ink: Theme.text;
+    color: root.hidden ? transparent : root.ink;
+    accessible-label: root.hidden ? @tr("privacy.hidden") : self.text;
+    if root.hidden: PrivacyVeil {
+        x: 0;
+        width: min(parent.width, max(48px, parent.width * 0.7));
+        height: parent.height;
     }
 }

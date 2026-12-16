@@ -2538,3 +2538,6 @@ msgstr "Later"
 
 msgid "settings.restart.now"
 msgstr "Restart now"
+
+msgid "privacy.hidden"
+msgstr "Hidden"

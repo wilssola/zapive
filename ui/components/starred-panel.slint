@@ -3,6 +3,7 @@ import { Avatar } from "avatar.slint";
 import { IconButton } from "icon-button.slint";
 import { ModalLayer } from "modal.slint";
 import { Theme } from "theme.slint";
+import { Privacy, PrivateText } from "privacy-veil.slint";
 import { StarredItem } from "types.slint";
 
 // Right-hand glass panel (like the info panel) listing starred messages.
@@ -118,7 +119,8 @@ export component StarredLayer inherits ModalLayer {
                     focused(index, id) => { star-list.row-focused(index, id); }
                     geometry(index, top, row-height) => { star-list.report-row(index, top, row-height); }
                     activate => { root.open-starred-item(item.jid, item.msg-id); }
-                    accessible-label: item.chat-name + ", " + item.sender + ": " + item.text + ", " + item.time;
+                    accessible-label: (Privacy.names ? @tr("privacy.hidden") : item.chat-name + ", " + item.sender) + ": "
+                        + (Privacy.messages ? @tr("privacy.hidden") : item.text) + ", " + item.time;
                     accessible-action-default => { root.open-starred-item(item.jid, item.msg-id); }
                     height: 78px;
                     clip: true;
@@ -149,9 +151,10 @@ export component StarredLayer inherits ModalLayer {
                             horizontal-stretch: 1;
                             HorizontalLayout {
                                 spacing: 8px;
-                                Text {
+                                PrivateText {
                                     text: item.chat-name;
-                                    color: Theme.text;
+                                    hidden: Privacy.names && !row-touch.has-hover;
+                                    ink: Theme.text;
                                     font-size: 14px;
                                     font-weight: 600;
                                     overflow: elide;
@@ -163,9 +166,10 @@ export component StarredLayer inherits ModalLayer {
                                     font-size: 11.5px;
                                 }
                             }
-                            Text {
+                            PrivateText {
                                 text: item.sender;
-                                color: Theme.accent-text;
+                                hidden: Privacy.names && !row-touch.has-hover;
+                                ink: Theme.accent-text;
                                 font-size: 12px;
                                 overflow: elide;
                             }
@@ -178,9 +182,10 @@ export component StarredLayer inherits ModalLayer {
                                     height: 12px;
                                     y: 3px;
                                 }
-                                Text {
+                                PrivateText {
                                     text: item.text;
-                                    color: Theme.text-dim;
+                                    hidden: Privacy.messages && !row-touch.has-hover;
+                                    ink: Theme.text-dim;
                                     font-size: 13px;
                                     overflow: elide;
                                     horizontal-stretch: 1;
