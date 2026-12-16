@@ -10293,6 +10293,7 @@ dependencies = [
  "rspolib",
  "rusqlite",
  "rust-mcp-sdk",
+ "rustls",
  "scrypt",
  "self_update",
  "sentencepiece",
