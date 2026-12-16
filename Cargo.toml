@@ -86,6 +86,14 @@ url = "2"
 arboard = "3"
 kamadak-exif = "0.5"
 ureq = "3"
+# The process-wide TLS provider: aws-lc-rs offers the hybrid post-quantum key
+# exchange (X25519MLKEM768), which `ring` does not. See src/tls.rs.
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+] }
 cpal = "0.18"
 # Camera capture for video calls: MSMF/AVFoundation/V4L2 behind one API.
 # `decoding` is off on purpose -- it pulls mozjpeg (C); the `image` crate

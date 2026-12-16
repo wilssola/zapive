@@ -47,6 +47,7 @@ mod search;
 mod single;
 mod sound;
 mod store;
+mod tls;
 mod translation;
 mod ui_scale;
 mod update;
@@ -62,6 +63,7 @@ use tokio::runtime::Runtime;
 pub(crate) static RT: OnceLock<Runtime> = OnceLock::new();
 
 fn main() {
+    tls::install();
     // Demo mode comes first: it redirects the data directories before any
     // code can open the real vault or cache.
     #[cfg(feature = "demo")]
