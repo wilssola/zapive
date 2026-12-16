@@ -623,6 +623,13 @@ fn select_renderer() -> GraphicsStart {
     }
     gfx::remember_startup_choice(choice);
     let chain = gfx::plan_after_marker(choice, &compiled, state);
+    // A backend the user set in the environment still wins.
+    if let Some(backend) = gfx::forced_wgpu_backend(chain.first(), cfg!(windows))
+        && std::env::var_os("WGPU_BACKEND").is_none()
+    {
+        // SAFETY: still single-threaded, before the window or the bridge exist.
+        unsafe { std::env::set_var("WGPU_BACKEND", backend) };
+    }
     let selected = gfx::select_first(&chain, |attempt| {
         let selector = slint::BackendSelector::new().backend_name("winit".into());
         let selector = match attempt {

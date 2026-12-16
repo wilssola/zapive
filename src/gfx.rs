@@ -135,6 +135,12 @@ pub fn effective_choice(choice: GfxChoice, compiled: &Compiled) -> GfxChoice {
 
 pub type Attempt = Option<&'static str>;
 
+// Skia draws through wgpu only on Direct3D 12 on Windows. Left to itself wgpu
+// picks Vulkan there, and the window dies when it opens.
+pub fn forced_wgpu_backend(first: Option<&Attempt>, windows: bool) -> Option<&'static str> {
+    (windows && first == Some(&Some("skia-wgpu"))).then_some("dx12")
+}
+
 pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
     let choice = effective_choice(choice, compiled);
     let first = match choice {
@@ -409,6 +415,17 @@ mod tests {
             "\u{feff}",
         ] {
             assert_eq!(parse_file(bad), GfxChoice::Auto, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_skia_over_wgpu_on_windows_is_pinned_to_direct3d() {
+        let wgpu = attempts(GfxChoice::Wgpu, &Compiled::everything());
+        assert_eq!(forced_wgpu_backend(wgpu.first(), true), Some("dx12"));
+        assert_eq!(forced_wgpu_backend(wgpu.first(), false), None);
+        for choice in [GfxChoice::Skia, GfxChoice::FemtoVgWgpu, GfxChoice::Vello] {
+            let chain = attempts(choice, &Compiled::everything());
+            assert_eq!(forced_wgpu_backend(chain.first(), true), None);
         }
     }
 
