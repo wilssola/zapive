@@ -20,7 +20,10 @@ pub(super) const ANIM_CACHE_BYTES: usize = 8 * 1024 * 1024;
 pub(super) const MAX_ANIMATIONS: usize = 6;
 
 // How many chats keep their message lists in RAM at once.
-pub(super) const WARM_MAX: usize = 4;
+// The chat on screen and the one before it.
+pub(super) const WARM_MAX: usize = 2;
+// Past this many loaded messages a chat is dropped on leaving it.
+pub(super) const LEFT_CHAT_MAX: usize = 100;
 
 // Decoded faces kept at once. The chat list asks only for the rows around the
 // visible ones, so this bounds memory whatever the number of chats.

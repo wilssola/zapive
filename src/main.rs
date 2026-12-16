@@ -214,8 +214,14 @@ fn main() {
         let mut right_press_consumed = false;
         let last_input = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
         let seen_input = last_input.clone();
-        idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_AFTER, move || {
-            if seen_input.get().elapsed() >= IDLE_TRIM_AFTER {
+        let mut trimmed: Option<std::time::Instant> = None;
+        idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_POLL, move || {
+            let input = seen_input.get();
+            if trim_due(
+                input.elapsed(),
+                trimmed.map(|at| (at > input, at.elapsed())),
+            ) {
+                trimmed = Some(std::time::Instant::now());
                 bridge::ui_apply(|b| b.release_idle_memory());
             }
         });
@@ -661,7 +667,17 @@ fn select_renderer() -> GraphicsStart {
     GraphicsStart { active, marked }
 }
 
-const IDLE_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const IDLE_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(8);
+const IDLE_TRIM_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+const IDLE_TRIM_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+// Once when the user stops, then now and then for what arrives meanwhile:
+// trimming more often only faults the same pages straight back in.
+// `last` is whether the previous trim came after the latest input, and its age.
+fn trim_due(quiet: std::time::Duration, last: Option<(bool, std::time::Duration)>) -> bool {
+    quiet >= IDLE_TRIM_AFTER
+        && last.is_none_or(|(since_input, age)| !since_input || age >= IDLE_TRIM_AGAIN)
+}
 
 static MARKER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1226,4 +1242,20 @@ fn overlay_selftest() {
         }
     });
     win.run().expect("event loop");
+}
+
+#[cfg(test)]
+mod idle_trim_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn memory_is_trimmed_once_per_pause_and_again_after_a_minute() {
+        let s = Duration::from_secs;
+        assert!(!trim_due(s(7), None));
+        assert!(trim_due(s(8), None));
+        assert!(!trim_due(s(20), Some((true, s(10)))));
+        assert!(trim_due(s(70), Some((true, s(60)))));
+        assert!(trim_due(s(8), Some((false, s(9)))));
+    }
 }

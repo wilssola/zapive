@@ -207,7 +207,6 @@ export component AppWindow inherits Window {
     callback open-chat(string);
     // Fired when the pointer settles on a chat row: the backend preloads
     // that chat's messages so a likely click opens instantly.
-    callback chat-hover(string);
     // Self-update: 0 = idle, 1 = update available, 2 = downloading,
     // 3 = installed (restart pending).
     in-out property <int> update-state: 0;
@@ -2034,9 +2033,6 @@ export component AppWindow inherits Window {
                         touch := TouchArea {
                             accessible-role: none;
                             clicked => { root.open-chat(chat.jid); }
-                            changed has-hover => {
-                                if (self.has-hover) { root.chat-hover(chat.jid); }
-                            }
                         }
                         HorizontalLayout {
                             padding-left: 14px;

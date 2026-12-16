@@ -242,7 +242,12 @@ impl Bridge {
     }
 
     pub(super) fn stop_audio(&mut self) {
-        if let Some(a) = self.audio.take()
+        let ended = self.audio.take();
+        // The decoded note was just freed; hand the pages back shortly.
+        if ended.is_some() {
+            self.once(1_500, |b| b.release_idle_memory());
+        }
+        if let Some(a) = ended
             && Some(&a.jid) == self.current_jid.as_ref()
         {
             self.patch_row(&a.id, |row| {

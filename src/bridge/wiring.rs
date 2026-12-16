@@ -170,7 +170,6 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         decoded_order: std::collections::VecDeque::new(),
         decoded_bytes: 0,
         warm_order: std::collections::VecDeque::new(),
-        hover_jid: String::new(),
         animated: HashMap::new(),
         anim_order: std::collections::VecDeque::new(),
         anim_bytes: 0,
@@ -491,10 +490,6 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
     ui.on_open_chat(|jid| {
         let jid = jid.to_string();
         defer(move |b| b.open_dm(&jid, None));
-    });
-    ui.on_chat_hover(|jid| {
-        let jid = jid.to_string();
-        defer(move |b| b.chat_hover(&jid));
     });
     ui.set_app_version(crate::update::current_version().into());
     ui.on_changelog_load(|refresh| {

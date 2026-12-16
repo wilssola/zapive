@@ -69,19 +69,23 @@ impl Bridge {
         }
     }
 
-    // Mouse resting on a chat row usually precedes a click; preload the
-    // tail so the open feels instant.
-    pub fn chat_hover(&mut self, jid: &str) {
-        if self.hover_jid == jid || self.store.hydrated.contains(self.store.canon(jid)) {
-            return;
-        }
-        self.hover_jid = jid.to_string();
-        let jid = jid.to_string();
-        self.once(120, move |b| {
-            if b.hover_jid == jid {
-                b.warm_chat(&jid);
+    // Nothing of a chat off screen stays decoded, and one scrolled far back
+    // gives up its history too; both come from disk again when reopened.
+    fn release_left_chat(&mut self, jid: &str) {
+        self.decoded.clear();
+        self.decoded_order.clear();
+        self.decoded_bytes = 0;
+        self.preview_requested.clear();
+        self.stickers.clear();
+        self.sticker_order.clear();
+        self.sticker_bytes = 0;
+        if self.store.messages_for(jid).len() > LEFT_CHAT_MAX {
+            self.store.evict(jid);
+            if !self.store.hydrated.contains(jid) {
+                self.warm_order.retain(|j| j != jid);
+                self.scroll_pos.remove(jid);
             }
-        });
+        }
     }
 
     pub fn open_dm(&mut self, jid_raw: &str, jump_to: Option<&str>) {
@@ -119,6 +123,7 @@ impl Bridge {
             }
             self.truncated.remove(&current);
             self.clear_reply();
+            self.release_left_chat(&current);
         }
         let switching_chat = self.current_jid.as_deref() != Some(jid);
         if switching_chat {

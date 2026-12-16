@@ -163,7 +163,6 @@ pub struct Bridge {
     decoded_bytes: usize,
     // Hydrated chats, most-recent last; cold ones live only in the vault.
     warm_order: std::collections::VecDeque<String>,
-    hover_jid: String,
     animated: HashMap<String, Anim>,
     // Insertion order for `animated`, so eviction drops the oldest rather
     // than whichever key the map happens to yield first.
