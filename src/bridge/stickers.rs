@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) const STICKER_CACHE_MAX: usize = 64;
 
-pub(super) const STICKER_CACHE_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const STICKER_CACHE_BYTES: usize = 24 * 1024 * 1024;
 
 impl Bridge {
     // ---- sticker & GIF pickers ----
@@ -14,7 +14,7 @@ impl Bridge {
             .map(|m| {
                 let cached = sticker_key(m)
                     .and_then(|k| self.stickers.get(&k))
-                    .and_then(|frames| frames.first().cloned())
+                    .and_then(|frames| frames.first().map(|(image, _)| image.clone()))
                     .or_else(|| self.decoded.get(&m.id).map(|(img, _, _)| img.clone()));
                 StickerCell {
                     id: m.id.clone().into(),
@@ -91,7 +91,7 @@ impl Bridge {
             if let Some(frames) = sticker_key(&m).and_then(|k| self.stickers.get(&k)).cloned()
                 && let Some(first) = frames.first()
             {
-                self.patch_sticker_cells(&m.id, first);
+                self.patch_sticker_cells(&m.id, &first.0);
                 continue;
             }
             self.request_automatic_media(&m);

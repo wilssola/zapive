@@ -2,7 +2,7 @@
 // source by cargo) decodes and encodes H.264, and GIFs go through the
 // pure-Rust `image` decoder. WhatsApp media is H.264/MP4 throughout, so
 // this covers the real traffic; exotic containers simply get no preview.
-use crate::media::Decoded;
+use crate::media::{CLIP_SOURCE_FRAMES, ClipBuilder, Decoded, Timed};
 use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -107,27 +107,29 @@ fn gif_frames(path: &Path, target_w: u32, fps: f64, max_frames: usize) -> Vec<De
             continue;
         }
         next_at = ts + min_gap;
-        let img = frame.into_buffer();
-        let (w, h) = (img.width(), img.height());
-        if target_w < w {
-            let tw = (target_w / 2) * 2;
-            let th = (((h as u64 * tw as u64 / w as u64) as u32 / 2) * 2).max(2);
-            let scaled =
-                image::imageops::resize(&img, tw.max(2), th, image::imageops::FilterType::Triangle);
-            out.push(Decoded {
-                w: scaled.width(),
-                h: scaled.height(),
-                rgba: scaled.into_raw(),
-            });
-        } else {
-            out.push(Decoded {
-                w,
-                h,
-                rgba: img.into_raw(),
-            });
-        }
+        out.push(gif_picture(frame.into_buffer(), target_w));
     }
     out
+}
+
+fn gif_picture(img: image::RgbaImage, target_w: u32) -> Decoded {
+    let (w, h) = (img.width(), img.height());
+    if target_w >= w {
+        return Decoded {
+            w,
+            h,
+            rgba: img.into_raw(),
+        };
+    }
+    let tw = (target_w / 2) * 2;
+    let th = (((h as u64 * tw as u64 / w as u64) as u32 / 2) * 2).max(2);
+    let scaled =
+        image::imageops::resize(&img, tw.max(2), th, image::imageops::FilterType::Triangle);
+    Decoded {
+        w: scaled.width(),
+        h: scaled.height(),
+        rgba: scaled.into_raw(),
+    }
 }
 
 // The clip's first picture, upright, for the bubble and the player's
@@ -162,21 +164,83 @@ pub fn frames(path: &Path, target_w: u32, fps: f64, max_frames: usize) -> Vec<De
         return gif_frames(path, target_w, fps, max_frames);
     }
     let mut out = Vec::new();
+    let min_gap = if fps > 0.0 { 1.0 / fps } else { 0.0 };
+    let mut next_at = 0.0f64;
+    each_picture(path, |_, ts, _, yuv| {
+        // Every frame feeds the decoder (references), but only the gated
+        // ones are converted and kept.
+        if ts + 1e-6 >= next_at && out.len() < max_frames {
+            next_at = ts + min_gap;
+            out.push(picture(yuv, target_w));
+        }
+        out.len() < max_frames
+    });
+    out
+}
+
+// A whole clip or GIF for looping in a bubble, within `budget` pixel bytes.
+pub fn animation(path: &Path, target_w: u32, budget: usize) -> Vec<Timed> {
+    if is_gif(path) {
+        return gif_animation(path, target_w, budget);
+    }
+    let mut clip: Option<ClipBuilder> = None;
+    each_picture(path, |total_ms, _, ms, yuv| {
+        clip.get_or_insert_with(|| ClipBuilder::new(budget, total_ms))
+            .push(ms, || picture(yuv, target_w));
+        true
+    });
+    clip.map(ClipBuilder::finish).unwrap_or_default()
+}
+
+fn gif_animation(path: &Path, target_w: u32, budget: usize) -> Vec<Timed> {
+    use image::AnimationDecoder;
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let Ok(decoder) = image::codecs::gif::GifDecoder::new(BufReader::new(file)) else {
+        return Vec::new();
+    };
+    let mut clip = ClipBuilder::new(budget, 0);
+    for frame in decoder.into_frames().take(CLIP_SOURCE_FRAMES) {
+        let Ok(frame) = frame else { break };
+        let (num, den) = frame.delay().numer_denom_ms();
+        clip.push(num / den.max(1), || {
+            gif_picture(frame.into_buffer(), target_w)
+        });
+    }
+    clip.finish()
+}
+
+fn picture(yuv: &openh264::decoder::DecodedYUV<'_>, target_w: u32) -> Decoded {
+    use openh264::formats::YUVSource;
+    let (w, h) = yuv.dimensions();
+    let mut rgb = vec![0u8; w * h * 3];
+    yuv.write_rgb8(&mut rgb);
+    rgb_to_decoded(&rgb, w as u32, h as u32, target_w)
+}
+
+// Walks an MP4's pictures until `visit` returns false. It gets the clip's
+// length, this picture's time in seconds and how long it stays, both in ms
+// for the last two lengths.
+fn each_picture(
+    path: &Path,
+    mut visit: impl FnMut(u32, f64, u32, &openh264::decoder::DecodedYUV<'_>) -> bool,
+) {
     let Some(mut reader) = open_mp4(path) else {
-        return out;
+        return;
     };
     let Some(track_id) = h264_track(&reader) else {
-        return out;
+        return;
     };
     let (sample_count, timescale, sps, pps) = {
         let Some(track) = reader.tracks().get(&track_id) else {
-            return out;
+            return;
         };
         let (Ok(sps), Ok(pps)) = (
             track.sequence_parameter_set(),
             track.picture_parameter_set(),
         ) else {
-            return out;
+            return;
         };
         (
             track.sample_count(),
@@ -186,15 +250,16 @@ pub fn frames(path: &Path, target_w: u32, fps: f64, max_frames: usize) -> Vec<De
         )
     };
     let Some(mut decoder) = new_decoder() else {
-        return out;
+        return;
     };
-    let min_gap = if fps > 0.0 { 1.0 / fps } else { 0.0 };
-    let mut next_at = 0.0f64;
+    let ms = |ticks: u64| (ticks.saturating_mul(1000) / u64::from(timescale)) as u32;
+    let total_ms = reader
+        .tracks()
+        .get(&track_id)
+        .map(|track| track.duration().as_millis() as u32)
+        .unwrap_or(0);
     let mut annexb = Vec::new();
-    for i in 1..=sample_count {
-        if out.len() >= max_frames {
-            break;
-        }
+    for i in 1..=sample_count.min(CLIP_SOURCE_FRAMES as u32) {
         let Ok(Some(sample)) = reader.read_sample(track_id, i) else {
             break;
         };
@@ -206,23 +271,14 @@ pub fn frames(path: &Path, target_w: u32, fps: f64, max_frames: usize) -> Vec<De
             annexb.extend_from_slice(&pps);
         }
         avcc_to_annexb(&sample.bytes, &mut annexb);
-        // Every frame feeds the decoder (references), but only the gated
-        // ones are converted and kept.
         let Ok(Some(yuv)) = decoder.decode(&annexb) else {
             continue;
         };
         let ts = sample.start_time as f64 / timescale as f64;
-        if ts + 1e-6 < next_at {
-            continue;
+        if !visit(total_ms, ts, ms(u64::from(sample.duration)), &yuv) {
+            break;
         }
-        next_at = ts + min_gap;
-        use openh264::formats::YUVSource;
-        let (w, h) = yuv.dimensions();
-        let mut rgb = vec![0u8; w * h * 3];
-        yuv.write_rgb8(&mut rgb);
-        out.push(rgb_to_decoded(&rgb, w as u32, h as u32, target_w));
     }
-    out
 }
 
 // ---- the video player ----

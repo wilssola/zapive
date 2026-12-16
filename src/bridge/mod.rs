@@ -223,7 +223,7 @@ pub struct Bridge {
     chat_search_pos: usize,
     // Decoded sticker frames keyed by content hash, shared by every
     // message carrying the same sticker and by the picker.
-    stickers: HashMap<String, Rc<Vec<slint::Image>>>,
+    stickers: HashMap<String, Rc<media::Frames>>,
     sticker_order: std::collections::VecDeque<String>,
     sticker_bytes: usize,
     // Member picker for "add member", and the info panel roster.
@@ -302,8 +302,9 @@ pub struct Bridge {
     fav_model: Rc<VecModel<ModelRc<StickerCell>>>,
     gif_model: Rc<VecModel<ModelRc<StickerCell>>>,
     gif_url_by_id: HashMap<String, String>,
-    zoom_frames: Vec<slint::Image>,
+    zoom_frames: media::Frames,
     zoom_idx: usize,
+    zoom_started: Instant,
     zoom_timer: slint::Timer,
     video: Option<crate::video::Playback>,
     video_audio: Option<crate::audio::Player>,
