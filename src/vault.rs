@@ -399,6 +399,11 @@ impl Vault {
     }
 
     pub fn set_checked(&self, k: &str, v: &str) -> Result<(), String> {
+        // The store saves every map on each pass, most of them untouched.
+        // Comparing first spares the commit and its disk flush.
+        if self.get(k).is_some_and(|stored| stored == v) {
+            return Ok(());
+        }
         let encoded = self
             .key
             .with(|key| key.map(|key| encrypt_str(v, key)))

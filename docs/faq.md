@@ -3,7 +3,7 @@
 ### Is Zapive official?
 No. It is an independent client and is not affiliated with or endorsed by
 WhatsApp or Meta. It connects as a linked device through
-[whatsapp-rust](https://github.com/jlucaso1/whatsapp-rust).
+[whatsapp-rust](https://github.com/oxidezap/whatsapp-rust).
 
 ### Can my account be banned?
 Unofficial clients can break WhatsApp's terms, and WhatsApp may restrict

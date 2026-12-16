@@ -254,7 +254,7 @@ fn shots_all(options: &Options, dir: &Path) -> i32 {
 fn show(options: &Options) -> i32 {
     slint::BackendSelector::new()
         .backend_name("winit".into())
-        .renderer_name("skia".into())
+        .renderer_name(std::env::var("ZAPIVE_DEMO_RENDERER").unwrap_or_else(|_| "skia".into()))
         .select()
         .expect("failed to select the Skia backend");
     crate::fonts::install_emoji();

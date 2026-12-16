@@ -103,8 +103,7 @@ pub fn migrate_cache() {
 
 // The downloadable part of a message, if any.
 fn downloadable(msg: &wa::Message) -> Option<&dyn whatsapp_rust::wacore::download::Downloadable> {
-    use whatsapp_rust::proto_helpers::MessageExt as _;
-    let inner = msg.get_base_message();
+    let inner = crate::wa_map::unwrap_sound_sticker(msg);
     if let Some(m) = inner.image_message.as_option() {
         return Some(m);
     }
@@ -149,9 +148,7 @@ pub fn format_size(bytes: u64) -> String {
 // Stickers are keyed by their content hash rather than the message id:
 // the same sticker sent ten times is one file and one decode.
 pub fn sticker_key(msg: &wa::Message) -> Option<String> {
-    use whatsapp_rust::proto_helpers::MessageExt as _;
-    let sha = msg
-        .get_base_message()
+    let sha = crate::wa_map::unwrap_sound_sticker(msg)
         .sticker_message
         .as_option()?
         .file_sha256
@@ -349,7 +346,9 @@ where
     wait_for_backoff().await;
     let mut attempt = {
         let _permit = sem.acquire().await;
-        client.download_to_writer(target, writer()).await
+        client
+            .download_to_writer(target, writer(), Default::default())
+            .await
     };
     if attempt
         .as_ref()
@@ -360,7 +359,9 @@ where
         note_rate_limit();
         wait_for_backoff().await;
         let _permit = sem.acquire().await;
-        attempt = client.download_to_writer(target, writer()).await;
+        attempt = client
+            .download_to_writer(target, writer(), Default::default())
+            .await;
     }
     match attempt {
         Ok(bytes) => {
@@ -395,21 +396,53 @@ pub fn avatar_cache_path(jid: &str) -> PathBuf {
 // Decode sizes: a bubble is at most 330x380 logical, a link card 360
 // wide, so these cover a 2x display without keeping a screen-sized
 // bitmap per message. The lightbox re-decodes at FULL_PX on demand.
-pub const BUBBLE_PX: u32 = 640;
+// Longest edge a picture is decoded to for its bubble, which is at most
+// 380 logical pixels: what the display can show, and no more.
+pub fn bubble_px() -> u32 {
+    let scale = f64::from(DISPLAY_SCALE_PERCENT.load(std::sync::atomic::Ordering::Relaxed)) / 100.0;
+    bubble_edge(scale)
+}
+
+fn bubble_edge(scale: f64) -> u32 {
+    ((380.0 * scale).ceil() as u32).clamp(380, 640)
+}
+
+static DISPLAY_SCALE_PERCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 pub const CARD_PX: u32 = 480;
 pub const FULL_PX: u32 = 2048;
 
-// Avatars are decoded once at a size that stays crisp in the list on
-// a HiDPI screen; the info panel asks for a larger cut on demand.
-pub const AVATAR_PX: u32 = 112;
+// Every chat keeps its face decoded, so the size follows the display scale:
+// enough for the list on this screen and no more. The info panel asks for a
+// larger cut on demand.
+static AVATAR_EDGE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(72);
+
+pub fn set_display_scale(scale: f64) {
+    AVATAR_EDGE.store(avatar_edge(scale), std::sync::atomic::Ordering::Relaxed);
+    DISPLAY_SCALE_PERCENT.store(
+        (scale * 100.0).round() as u32,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+pub fn avatar_px() -> u32 {
+    AVATAR_EDGE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn avatar_edge(scale: f64) -> u32 {
+    ((64.0 * scale).round() as u32).clamp(72, 112)
+}
+
 pub const AVATAR_LARGE_PX: u32 = 320;
 
 // Whether cached avatar bytes hold the full picture. Earlier builds
 // stored the server's 96px preview; anything that small is refetched
 // and overwritten in place.
 pub fn avatar_is_full(bytes: &[u8]) -> bool {
-    image::load_from_memory(bytes)
-        .map(|img| img.width().min(img.height()) >= 200)
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(image::ImageError::from)
+        .and_then(image::ImageReader::into_dimensions)
+        .map(|(width, height)| width.min(height) >= 200)
         .unwrap_or(false)
 }
 
@@ -876,7 +909,10 @@ pub fn decode_bytes(data: &[u8], max_dim: u32) -> Option<Decoded> {
         ((h as f64 * scale) as u32).max(1),
     );
     let resized = if scale < 1.0 {
-        img.resize(tw, th, imageops::FilterType::Triangle)
+        // A box filter on the bytes themselves: `resize` builds a float copy
+        // four times the size of the result, the largest buffer on opening a
+        // chat.
+        img.thumbnail_exact(tw, th)
     } else {
         img
     };
@@ -891,8 +927,17 @@ pub fn decode_bytes(data: &[u8], max_dim: u32) -> Option<Decoded> {
 // Square cover crop (avatars in the UI).
 pub fn decode_cover(data: &[u8], size: u32) -> Option<Decoded> {
     let img = image::load_from_memory(data).ok()?;
-    let resized = img.resize_to_fill(size, size, imageops::FilterType::Lanczos3);
-    let rgba = resized.to_rgba8();
+    // Box-filtered thumbnail: a windowed filter works through a float copy of
+    // the source, and hundreds of avatars decoding at once made that the
+    // largest allocation of the whole start-up.
+    let edge = img.width().min(img.height());
+    let square = img.crop_imm(
+        (img.width() - edge) / 2,
+        (img.height() - edge) / 2,
+        edge,
+        edge,
+    );
+    let rgba = square.thumbnail_exact(size, size).to_rgba8();
     Some(Decoded {
         w: rgba.width(),
         h: rgba.height(),
@@ -930,7 +975,10 @@ pub fn sticker_frames(data: &[u8], box_dim: u32, cap: usize) -> Vec<Decoded> {
             image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(data))
                 .ok()
                 .filter(|d| d.has_animation())
-                .map(|d| {
+                .map(|mut d| {
+                    // The file's background colour is often opaque black;
+                    // WhatsApp ignores it, so uncovered areas stay clear.
+                    let _ = d.set_background_color(image::Rgba([0, 0, 0, 0]));
                     d.into_frames()
                         .take(cap)
                         .filter_map(|f| f.ok())
@@ -965,6 +1013,67 @@ pub fn sticker_frames(data: &[u8], box_dim: u32, cap: usize) -> Vec<Decoded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A 4x4 animation whose header asks for an opaque black background, like
+    // some stickers do: a full red frame that clears itself, then a 2x2 one.
+    fn partial_frame_webp() -> Vec<u8> {
+        let chunk = |tag: &[u8; 4], body: &[u8]| {
+            let mut out = tag.to_vec();
+            out.extend((body.len() as u32).to_le_bytes());
+            out.extend(body);
+            out.resize(out.len() + body.len() % 2, 0);
+            out
+        };
+        let frame = |edge: u32, flags: u8| {
+            let red = image::RgbaImage::from_pixel(edge, edge, image::Rgba([255, 0, 0, 255]));
+            let mut still = Vec::new();
+            image::codecs::webp::WebPEncoder::new_lossless(&mut still)
+                .encode(red.as_raw(), edge, edge, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            // Offset 0,0; size minus one; 100 ms; disposal and blending.
+            let side = edge as u8 - 1;
+            let mut body = vec![0, 0, 0, 0, 0, 0, side, 0, 0, side, 0, 0, 100, 0, 0, flags];
+            body.extend(&still[12..]);
+            chunk(b"ANMF", &body)
+        };
+        // Flags (animation, alpha) and the canvas size minus one.
+        let header = [0x12, 0, 0, 0, 3, 0, 0, 3, 0, 0];
+        // Background in BGRA, then the loop count.
+        let anim = [0, 0, 0, 255, 0, 0];
+        let mut body = b"WEBP".to_vec();
+        body.extend(chunk(b"VP8X", &header));
+        body.extend(chunk(b"ANIM", &anim));
+        body.extend(frame(4, 3));
+        body.extend(frame(2, 2));
+        chunk(b"RIFF", &body)
+    }
+
+    #[test]
+    fn a_sticker_has_no_black_border_around_a_partial_frame() {
+        let frames = sticker_frames(&partial_frame_webp(), 180, 4);
+        let frame = &frames[1];
+        assert_eq!((frame.w, frame.h), (4, 4));
+        assert_eq!(frame.rgba[..4], [255, 0, 0, 255]);
+        assert_eq!(
+            frame.rgba[frame.rgba.len() - 1],
+            0,
+            "uncovered area is opaque"
+        );
+    }
+
+    #[test]
+    fn bubble_pictures_are_decoded_for_the_display_scale() {
+        assert_eq!(bubble_edge(1.0), 380);
+        assert_eq!(bubble_edge(1.5), 570);
+        assert_eq!(bubble_edge(2.0), 640);
+    }
+
+    #[test]
+    fn avatar_size_follows_the_display_scale_within_bounds() {
+        assert_eq!(avatar_edge(1.0), 72);
+        assert_eq!(avatar_edge(1.5), 96);
+        assert_eq!(avatar_edge(3.0), 112);
+    }
 
     #[test]
     fn preview_crop_uses_normalized_current_image_coordinates() {
@@ -1132,7 +1241,7 @@ mod tests {
         assert_ne!(std::fs::read(&path).unwrap(), bytes);
         let cached = read_cached(&key, &path).unwrap();
         assert_eq!(cached, bytes);
-        let decoded = decode_bytes(&cached, BUBBLE_PX).unwrap();
+        let decoded = decode_bytes(&cached, bubble_px()).unwrap();
         assert_eq!((decoded.w, decoded.h), (2, 3));
 
         std::fs::remove_file(path).unwrap();

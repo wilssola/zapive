@@ -43,7 +43,7 @@ import { KeyFocus, FocusRing, AccessibleList, AccessibleListItem } from "a11y.sl
 
 export component AppWindow inherits Window {
     title: "Zapive";
-    icon: @image-url("../zapive.png");
+    icon: @image-url("../zapive-ui.png");
     preferred-width: 1100px;
     preferred-height: 700px;
     in property <bool> native-backdrop: false;
@@ -380,6 +380,40 @@ export component AppWindow inherits Window {
     // Rust fills the flags above for this chat and opens the menu.
     callback row-menu-request(string);
     callback row-menu-action(string, string, int);
+    // Where a window point lies in the message list, for a drag that may
+    // cross bubbles; -1 when a press there belongs to something else.
+    public function message-drag-y(x: float, y: float) -> float {
+        if (root.screen != "main" || !root.chat-open || !root.conv-ready
+            || root.message-menu-open || root.message-dialog-open || root.details-open || root.confirm-open
+            || root.settings-open || root.forward-open || root.share-open || root.preview-open
+            || root.lightbox-open || root.video-open || root.pdf-open || root.sv-open
+            || root.alert-open || root.member-pick-open || root.reactions-open
+            || root.picker-open || root.attach-open || root.chat-menu-open || root.account-menu-open
+            || x * 1px < msg-list.absolute-position.x || x * 1px >= msg-list.absolute-position.x + msg-list.width - 12px
+            || y * 1px < contact-header.absolute-position.y + contact-header.height
+            || y * 1px >= composer-dock.absolute-position.y) {
+            return -1;
+        }
+        return (y * 1px - msg-list.absolute-position.y) / 1px;
+    }
+    // How far the pointer is past the top (negative) or bottom (positive)
+    // band where a selection drag scrolls the conversation.
+    public function message-drag-edge(y: float) -> float {
+        if (y * 1px < contact-header.absolute-position.y + contact-header.height + 32px) {
+            return -1;
+        }
+        if (y * 1px > composer-dock.absolute-position.y - 32px) {
+            return 1;
+        }
+        return 0;
+    }
+    public function scroll-messages-by(dy: float) {
+        msg-list.content-y = max(min(0px, msg-list.height - msg-list.content-height),
+            min(0px, msg-list.content-y - dy * 1px));
+    }
+    public function focus-messages() {
+        message-focus-anchor.focus();
+    }
     public function open-message-menu(x: float, y: float) -> bool {
         let row-jid = root.chat-at(x, y);
         if (row-jid != "") {
@@ -782,6 +816,10 @@ export component AppWindow inherits Window {
     callback send-receipts-changed(bool);
     callback apply-deletions-changed(bool);
     callback download-media(string);
+    // First visible row of the chat list and how many fit, so only the
+    // faces on screen are kept decoded.
+    callback chats-window(int, int);
+    callback play-sticker-sound(string);
     in-out property <bool> auto-download-photos: true;
     callback auto-download-photos-changed(bool);
     in-out property <bool> auto-download-audio: true;
@@ -1915,6 +1953,10 @@ export component AppWindow inherits Window {
                 chat-list := AccessibleList {
                     row-count: root.chats.length;
                     fixed-row-height: 56px;
+                    property <int> first-face: max(0, floor(-self.content-y / 56px));
+                    property <int> face-count: ceil(self.height / 56px);
+                    changed first-face => { root.chats-window(self.first-face, self.face-count); }
+                    changed face-count => { root.chats-window(self.first-face, self.face-count); }
                     accessible-label: @tr("accessibility.conversations");
                     vertical-stretch: root.search-hits.length > 0 ? 1 : 3;
                     for chat[i] in root.chats: chat-row := AccessibleListItem {
@@ -3081,13 +3123,20 @@ export component AppWindow inherits Window {
                                 }
                                 if msg.kind == "image" && msg.mediaReady: TouchArea {
                                     accessible-role: button;
-                                    accessible-label: @tr("accessibility.open_image");
-                                    accessible-action-default => { root.open-lightbox(msg.id); }
+                                    accessible-label: msg.hasSound ? @tr("accessibility.play_sticker_sound") : @tr("accessibility.open_image");
+                                    function activate-picture() {
+                                        if (msg.hasSound) {
+                                            root.play-sticker-sound(msg.id);
+                                        } else {
+                                            root.open-lightbox(msg.id);
+                                        }
+                                    }
+                                    accessible-action-default => { self.activate-picture(); }
                                     property <bool> media-hover: self.has-hover;
                                     width: msg.picW * 1px;
                                     height: msg.picH * 1px;
                                     mouse-cursor: pointer;
-                                    clicked => { root.open-lightbox(msg.id); }
+                                    clicked => { self.activate-picture(); }
                                     Image {
                                         source: msg.picture;
                                         width: parent.width;
@@ -3101,8 +3150,22 @@ export component AppWindow inherits Window {
                                         blur: 24px;
                                         tint: Theme.well;
                                     }
+                                    if msg.hasSound: Rectangle {
+                                        x: 4px;
+                                        y: parent.height - self.height - 4px;
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: 12px;
+                                        background: Theme.media-chip;
+                                        Image {
+                                            source: msg.soundOn ? @image-url("../icons/volume.svg") : @image-url("../icons/volume-off.svg");
+                                            colorize: white;
+                                            width: 14px;
+                                            height: 14px;
+                                        }
+                                    }
                                     image-key := KeyFocus {
-                                        activate => { root.open-lightbox(msg.id); }
+                                        activate => { parent.activate-picture(); }
                                     }
                                     FocusRing {
                                         shown: image-key.has-focus;
@@ -3640,8 +3703,8 @@ export component AppWindow inherits Window {
                                         // skips a TextInput whose color has no
                                         // alpha, selection highlight included.
                                         color: #00000001;
-                                        selection-background-color: Theme.selection;
-                                        selection-foreground-color: white;
+                                        selection-background-color: root.select-mode ? transparent : Theme.selection;
+                                        selection-foreground-color: root.select-mode ? #00000001 : white;
                                         width: parent.width;
                                         height: parent.height;
                                         // Slint moves the cursor for more
@@ -3710,8 +3773,8 @@ export component AppWindow inherits Window {
                                         font-size: 14px;
                                         font-italic: msg.deleted;
                                         color: msg.deleted ? Theme.text-dim : Theme.bubble-text;
-                                        selection-background-color: Theme.selection;
-                                        selection-foreground-color: white;
+                                        selection-background-color: root.select-mode ? transparent : Theme.selection;
+                                        selection-foreground-color: root.select-mode ? self.color : white;
                                         // captions wrap to the image width
                                         width: parent.width;
                                         height: self.preferred-height;

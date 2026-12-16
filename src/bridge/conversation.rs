@@ -147,6 +147,10 @@ impl Bridge {
             self.ui.set_mention_open(false);
             self.mentions.clear();
         }
+        if switching_chat {
+            // Nothing keeps sounding from a chat no longer on screen.
+            self.mute_sticker();
+        }
         self.current_jid = Some(jid.to_string());
         if switching_chat {
             let draft = self.store.drafts.get(jid).cloned().unwrap_or_default();
@@ -834,6 +838,12 @@ impl Bridge {
                 "".into()
             },
             sticker: m.sticker,
+            hasSound: m.sticker
+                && m.raw
+                    .as_deref()
+                    .and_then(crate::wa_map::sticker_sound)
+                    .is_some(),
+            soundOn: self.sticker_sound_id.as_deref() == Some(m.id.as_str()),
             gif: m.gif,
             videoLen: if m.kind == MessageKind::Video && !m.gif && m.duration_sec > 0 {
                 crate::store::format_duration(m.duration_sec).into()

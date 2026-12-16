@@ -45,9 +45,9 @@ impl Bridge {
             .filter(|m| m.kind != MessageKind::System && !m.deleted && m.timestamp >= cutoff)
             .filter_map(|m| {
                 let raw = m.raw.as_deref()?;
-                use whatsapp_rust::waproto::buffa::MessageField;
-                Some(wa::WebMessageInfo {
-                    key: MessageField::some(wa::MessageKey {
+                use whatsapp_rust::waproto::protobuf::MessageField;
+                Some(pb!(wa::WebMessageInfo {
+                    key: MessageField::some(pb!(wa::MessageKey {
                         remote_jid: Some(group.clone()),
                         from_me: Some(m.from_me),
                         id: Some(m.id.clone()),
@@ -56,7 +56,7 @@ impl Bridge {
                         } else {
                             m.sender_jid.clone()
                         }),
-                    }),
+                    })),
                     message: MessageField::some(raw.clone()),
                     message_timestamp: Some(m.timestamp as u64),
                     push_name: if m.sender.is_empty() {
@@ -64,8 +64,7 @@ impl Bridge {
                     } else {
                         Some(m.sender.clone())
                     },
-                    ..Default::default()
-                })
+                }))
             })
             .take(100)
             .collect();
@@ -359,6 +358,7 @@ impl Bridge {
         self.ui.set_chat_open(false);
         self.ui.set_selected_jid("".into());
         self.cancel_preview();
+        self.mute_sticker();
         self.current_jid = None;
         self.ui.set_typing_members(ModelRc::default());
         self.ui.set_typing_extra(0);

@@ -1,5 +1,6 @@
 // Events from WhatsApp: groups, history chunks, messages, receipts and presence.
 use super::*;
+use whatsapp_rust::types::presence::ChatActivity;
 
 pub(super) fn group_typing_status(names: &[String], overflow: bool) -> String {
     if overflow {
@@ -211,6 +212,7 @@ impl Bridge {
     }
 
     pub fn on_history_chunk(&mut self, chunk: HistoryChunk) {
+        self.on_lids(&chunk.aliases);
         for (jid, name) in &chunk.pushnames {
             self.store.upsert_contact(jid, None, Some(name));
         }
@@ -307,7 +309,7 @@ impl Bridge {
                 continue;
             }
             summary.add(
-                crate::wa::delay_secs(now, info.timestamp.timestamp()),
+                crate::wa::delay_secs(now, info.timestamp.as_secs()),
                 info.source.is_group,
                 info.is_offline,
                 || crate::wa::chat_tag(&chat),
@@ -374,7 +376,7 @@ impl Bridge {
                         edited,
                         pm.timestamp_ms
                             .map(|t| t / 1000)
-                            .unwrap_or_else(|| info.timestamp.timestamp()),
+                            .unwrap_or_else(|| info.timestamp.as_secs()),
                     );
                 }
                 continue;
@@ -389,7 +391,7 @@ impl Bridge {
                 };
                 let at = vote
                     .sender_timestamp_ms
-                    .unwrap_or_else(|| info.timestamp.timestamp_millis());
+                    .unwrap_or_else(|| info.timestamp.as_millis());
                 self.receive_poll_vote(&chat, &voter, vote, at);
                 continue;
             }
@@ -403,7 +405,7 @@ impl Bridge {
                     .unwrap_or(604800);
                 let until = if pin.r#type == Some(wa::message::pin_in_chat_message::Type::PinForAll)
                 {
-                    info.timestamp.timestamp() + i64::from(duration)
+                    info.timestamp.as_secs() + i64::from(duration)
                 } else {
                     0
                 };
@@ -430,7 +432,12 @@ impl Bridge {
                     "",
                     secs,
                 );
-                self.add_system_message(&chat_jid, &info.id, info.timestamp.timestamp(), body);
+                self.add_system_message(
+                    &chat_jid,
+                    info.id.as_str(),
+                    info.timestamp.as_secs(),
+                    body,
+                );
                 if let Some(meta) = self.store.chats.get_mut(&chat_jid) {
                     meta.ephemeral = secs;
                 }
@@ -512,7 +519,7 @@ impl Bridge {
                 self.play_message_sound(
                     &jid,
                     mentions_me,
-                    info.timestamp.timestamp(),
+                    info.timestamp.as_secs(),
                     system_message,
                 );
             }
@@ -608,17 +615,20 @@ impl Bridge {
         self.schedule_save();
     }
 
-    pub fn on_chat_presence(&mut self, chat: &str, sender: &str, state: &str, media: &str) {
+    pub fn on_chat_presence(&mut self, chat: &str, sender: &str, activity: ChatActivity) {
         let jid = self.store.canon_owned(&normalize_jid(chat));
         let sender = self.store.canon_owned(&normalize_jid(sender));
         if sender.is_empty() || self.store.self_jids.contains(&sender) {
             return;
         }
-        if !state.contains("Composing") {
+        if !matches!(
+            activity,
+            ChatActivity::Typing | ChatActivity::RecordingAudio
+        ) {
             self.clear_participant_typing(&jid, &sender);
             return;
         }
-        let text = if media.contains("Audio") {
+        let text = if activity == ChatActivity::RecordingAudio {
             t("presence.recording")
         } else {
             t("presence.typing")
@@ -831,9 +841,24 @@ impl Bridge {
         self.schedule_refresh_chats();
     }
 
-    pub fn on_contact(&mut self, jid: &str, name: &str) {
-        self.store
-            .upsert_contact(&normalize_jid(jid), Some(name), None);
+    pub fn on_lids(&mut self, pairs: &[(String, String)]) {
+        let mut learned = false;
+        for (lid, pn) in pairs {
+            let (lid, pn) = (normalize_jid(lid), normalize_jid(pn));
+            if lid.ends_with("@lid") && pn.ends_with("@s.whatsapp.net") {
+                learned |= self.store.learn_alias(&lid, &pn);
+            }
+        }
+        if learned {
+            self.schedule_refresh_chats();
+            if let Some(jid) = self.current_jid.clone() {
+                self.rebuild_conversation(&jid);
+            }
+        }
+    }
+
+    pub fn on_contact(&mut self, jid: &str, name: &str, lid: Option<&str>, pn: Option<&str>) {
+        self.store.save_contact(jid, name, lid, pn);
         self.update_typing_status();
         self.schedule_refresh_chats();
     }

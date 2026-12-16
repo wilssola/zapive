@@ -111,6 +111,9 @@ pub type Attempt = Option<&'static str>;
 pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
     let choice = effective_choice(choice, compiled);
     let first = match choice {
+        // A GPU surface loads the display driver into the process: on the
+        // machines measured it cost more memory than the rest of the UI.
+        GfxChoice::Auto if compiled.skia_software => Some("skia-software"),
         GfxChoice::Auto => None,
         GfxChoice::Wgpu => Some("skia-wgpu"),
         GfxChoice::Skia => Some("skia"),
@@ -428,16 +431,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_never_names_a_renderer_first_so_slint_and_slint_backend_decide() {
+    fn auto_prefers_skia_software_to_keep_the_gpu_driver_unloaded() {
         let all = Compiled::everything();
-        assert_eq!(attempts(GfxChoice::Auto, &all)[0], None);
         assert_eq!(
             attempts(GfxChoice::Auto, &all),
-            vec![None, Some("skia-software"), Some("software")]
+            vec![Some("skia-software"), Some("software")]
         );
         assert_eq!(
             attempts(GfxChoice::Auto, &Compiled::skia_software_only()),
-            vec![None, Some("skia-software")]
+            vec![Some("skia-software")]
         );
     }
 

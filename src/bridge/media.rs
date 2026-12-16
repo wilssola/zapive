@@ -13,18 +13,26 @@ pub(super) const DECODE_CACHE_MAX: usize = 50;
 // 1280px, so one entry can be 6 MB of RGBA and fifty of them 300 MB. These
 // budgets are what actually keeps the caches honest; the counts above stay
 // as a ceiling on bookkeeping.
-pub(super) const DECODE_CACHE_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const DECODE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
-pub(super) const ANIM_CACHE_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const ANIM_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) const MAX_ANIMATIONS: usize = 6;
 
 // How many chats keep their message lists in RAM at once.
-pub(super) const WARM_MAX: usize = 8;
+pub(super) const WARM_MAX: usize = 4;
 
-// Avatars are decoded at 112px already; this keeps a long session from
-// accumulating one per contact ever seen.
-pub(super) const AVATAR_CACHE_MAX: usize = 300;
+// Decoded faces kept at once. The chat list asks only for the rows around the
+// visible ones, so this bounds memory whatever the number of chats.
+pub(super) const AVATAR_CACHE_MAX: usize = 150;
+
+// The rows whose faces are worth holding: what is on screen plus a screenful
+// either side.
+fn face_window(first: usize, count: usize, rows: usize) -> std::ops::Range<usize> {
+    let start = first.saturating_sub(count).min(rows);
+    let end = first.saturating_add(count.saturating_mul(2)).min(rows);
+    start..end.max(start)
+}
 
 // Records `key` as the newest entry of an LRU order and returns the keys
 // that no longer fit within `max`.
@@ -50,12 +58,15 @@ impl Bridge {
     // With "blur photos" on, every face handed to the UI is the cheap
     // pre-blurred stand-in, so the UI never runs a per-frame blur for it.
     pub(super) fn avatar_for(&self, jid: &str) -> Option<slint::Image> {
-        if self.ui.get_blur_photos()
-            && let Some(blurred) = self.avatar_blurs.get(jid)
-        {
-            return Some(blurred.clone());
+        let real = self.avatars.get(jid).cloned().flatten();
+        if !self.ui.get_blur_photos() {
+            return real;
         }
-        self.avatars.get(jid).cloned().flatten()
+        // Never fall back to the real face while the veil is on.
+        self.avatar_blurs
+            .get(jid)
+            .cloned()
+            .or_else(|| real.as_ref().map(privacy_blurred_image))
     }
 
     // Re-pushes every known face, e.g. after "blur photos" was toggled, so
@@ -67,7 +78,16 @@ impl Bridge {
             .filter(|(_, image)| image.is_some())
             .map(|(jid, _)| jid.clone())
             .collect();
+        if !self.ui.get_blur_photos() {
+            self.avatar_blurs.clear();
+        }
         for jid in jids {
+            if self.ui.get_blur_photos()
+                && let Some(Some(real)) = self.avatars.get(&jid)
+            {
+                self.avatar_blurs
+                    .insert(jid.clone(), privacy_blurred_image(real));
+            }
             if let Some(image) = self.avatar_for(&jid) {
                 self.patch_avatar_everywhere(&jid, &image);
             }
@@ -85,15 +105,35 @@ impl Bridge {
     }
 
     pub(super) fn ensure_avatars(&mut self) {
-        let jids: Vec<String> = self
-            .store
-            .sorted_chats()
-            .into_iter()
-            .map(|meta| meta.jid.clone())
-            .filter(|jid| !self.requested_avatars.contains(jid))
+        let (first, count) = self.chat_window;
+        let jids: Vec<String> = face_window(first, count, self.chats_model.row_count())
+            .filter_map(|i| self.chats_model.row_data(i))
+            .map(|row| row.jid.to_string())
             .collect();
         for jid in jids {
+            // Faces in view count as just used, so they are never the ones
+            // dropped.
+            if matches!(self.avatars.get(&jid), Some(Some(_))) && jid != self.self_jid {
+                touch_lru(&mut self.avatar_order, &jid, AVATAR_CACHE_MAX);
+            }
             self.queue_avatar(&jid);
+        }
+    }
+
+    fn forget_avatar(&mut self, jid: &str) {
+        self.avatars.remove(jid);
+        self.avatar_blurs.remove(jid);
+        self.requested_avatars.remove(jid);
+        // The row holds its own handle to the picture.
+        for i in 0..self.chats_model.row_count() {
+            if let Some(mut row) = self.chats_model.row_data(i)
+                && row.jid == jid
+                && row.hasAvatar
+            {
+                row.hasAvatar = false;
+                row.avatar = empty_image();
+                self.chats_model.set_row_data(i, row);
+            }
         }
     }
 
@@ -102,21 +142,15 @@ impl Bridge {
             (Some(decoded), _) => {
                 let image = image_of(&decoded);
                 self.avatars.insert(jid.to_string(), Some(image.clone()));
-                self.avatar_blurs
-                    .insert(jid.to_string(), privacy_blurred_of(&decoded));
-                // Only faces outside the chat list (group members, status
-                // posters) are evictable. Chat-list rows are all requested by
-                // ensure_avatars(), so evicting one made it refetch, evict the
-                // next, and so on: an endless swap that flickered the list
-                // once there were more chats than the cap.
-                if !self.store.chats.contains_key(jid) {
+                if self.ui.get_blur_photos() {
+                    self.avatar_blurs
+                        .insert(jid.to_string(), privacy_blurred_of(&decoded));
+                } else {
+                    self.avatar_blurs.remove(jid);
+                }
+                if jid != self.self_jid {
                     for old in touch_lru(&mut self.avatar_order, jid, AVATAR_CACHE_MAX) {
-                        if self.store.chats.contains_key(&old) {
-                            continue;
-                        }
-                        self.avatars.remove(&old);
-                        self.avatar_blurs.remove(&old);
-                        self.requested_avatars.remove(&old);
+                        self.forget_avatar(&old);
                     }
                 }
                 let shown = self.avatar_for(jid).unwrap_or(image);
@@ -1036,12 +1070,26 @@ impl Bridge {
         for jid in wanted {
             self.queue_avatar(&jid);
         }
+        // The same people's numbers, so their saved names show.
+        let mut lids = self.store.unmatched_authors(jid);
+        lids.retain(|lid| self.requested_lids.insert(lid.clone()));
+        if !lids.is_empty() {
+            self.wa.send(Cmd::LearnLids(lids));
+        }
     }
 }
 
 #[cfg(test)]
 mod lru_tests {
     use super::*;
+
+    #[test]
+    fn faces_are_requested_only_around_the_visible_rows() {
+        assert_eq!(face_window(0, 10, 500), 0..20);
+        assert_eq!(face_window(100, 10, 500), 90..120);
+        assert_eq!(face_window(495, 10, 500), 485..500);
+        assert_eq!(face_window(40, 10, 5), 5..5);
+    }
 
     #[test]
     fn lru_evicts_the_oldest_and_refreshes_on_touch() {

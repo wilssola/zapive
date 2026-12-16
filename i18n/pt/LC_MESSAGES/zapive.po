@@ -1071,6 +1071,12 @@ msgstr "A vinculação por número de telefone não está disponível para esta 
 msgid "pairing.qr_expired"
 msgstr "O código QR expirou antes de ser lido. Reinicie o Zapive para gerar um novo."
 
+msgid "pairing.rejected"
+msgstr "O WhatsApp não conseguiu concluir a vinculação deste aparelho. Leia um novo código QR ou peça um novo código de emparelhamento."
+
+msgid "pairing.multidevice_required"
+msgstr "Seu celular leu o código sem suporte a vários aparelhos. Atualize o WhatsApp no celular e tente de novo."
+
 msgid "pairing.outdated"
 msgstr "Esta versão do Zapive está desatualizada para o WhatsApp. Atualize o Zapive e tente de novo."
 
@@ -1487,6 +1493,12 @@ msgstr "Não foi possível conectar"
 
 msgid "alert.offline_body"
 msgstr "O Zapive tentou reconectar várias vezes sem sucesso. Verifique a conexão e tente de novo."
+
+msgid "alert.ban_title"
+msgstr "Conta bloqueada temporariamente"
+
+msgid "alert.ban_body"
+msgstr "O WhatsApp bloqueou temporariamente esta conta. Tente de novo em cerca de {0} h."
 
 msgid "alert.retry"
 msgstr "Tentar de novo"
@@ -2343,6 +2355,9 @@ msgstr "Ir para a mensagem citada"
 
 msgid "accessibility.open_video"
 msgstr "Reproduzir vídeo"
+
+msgid "accessibility.play_sticker_sound"
+msgstr "Tocar o som da figurinha"
 
 msgid "accessibility.open_image"
 msgstr "Abrir imagem"

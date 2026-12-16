@@ -7,7 +7,7 @@ privately as described in [SECURITY.md](../SECURITY.md).
 ## Account safety
 
 Zapive is an **unofficial** client. It uses WhatsApp's companion-device
-protocol through [whatsapp-rust](https://github.com/jlucaso1/whatsapp-rust),
+protocol through [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust),
 the same model WhatsApp Web uses. WhatsApp can still restrict accounts that
 use unofficial clients. If you can't accept that risk, use a secondary
 number or an official app.

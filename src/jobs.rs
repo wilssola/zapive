@@ -78,7 +78,7 @@ pub fn decode_thumb(id: String, bytes: Vec<u8>, link: bool) {
     };
     rt.spawn(async move {
         if let Some(img) = crate::media::bounded_blocking(move || {
-            crate::media::decode_bytes(&bytes, crate::media::BUBBLE_PX)
+            crate::media::decode_bytes(&bytes, crate::media::bubble_px())
         })
         .await
         {

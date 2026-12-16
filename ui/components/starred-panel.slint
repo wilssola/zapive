@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { AccessibleList, AccessibleListItem } from "a11y.slint";
 import { Avatar } from "avatar.slint";
 import { IconButton } from "icon-button.slint";
 import { ModalLayer } from "modal.slint";
@@ -99,16 +99,34 @@ export component StarredLayer inherits ModalLayer {
                     wrap: word-wrap;
                 }
             }
-            if root.starred-items.length > 0: ListView {
+            if root.starred-items.length > 0: star-list := AccessibleList {
                 vertical-stretch: 1;
-                for item in root.starred-items: Rectangle {
+                row-count: root.starred-items.length;
+                fixed-row-height: 78px;
+                accessible-label: @tr("starred.title");
+                for item[i] in root.starred-items: AccessibleListItem {
+                    row-index: i;
+                    row-count: root.starred-items.length;
+                    row-id: item.msg-id;
+                    active-index: star-list.active-index;
+                    active-id: star-list.active-id;
+                    pending-index: star-list.pending-index;
+                    focus-pass: star-list.focus-pass;
+                    probe-pass: star-list.probe-pass;
+                    scroll-y: star-list.content-y;
+                    navigate(index) => { star-list.request-row(index); }
+                    focused(index, id) => { star-list.row-focused(index, id); }
+                    geometry(index, top, row-height) => { star-list.report-row(index, top, row-height); }
+                    activate => { root.open-starred-item(item.jid, item.msg-id); }
+                    accessible-label: item.chat-name + ", " + item.sender + ": " + item.text + ", " + item.time;
+                    accessible-action-default => { root.open-starred-item(item.jid, item.msg-id); }
                     height: 78px;
+                    clip: true;
                     background: row-touch.has-hover ? Theme.hover : transparent;
                     animate background { duration: Theme.motion-fast; }
                     row-touch := TouchArea {
                         mouse-cursor: pointer;
-                        accessible-role: button;
-                        accessible-label: item.chat-name + ": " + item.text;
+                        accessible-role: none;
                         clicked => { root.open-starred-item(item.jid, item.msg-id); }
                     }
                     HorizontalLayout {

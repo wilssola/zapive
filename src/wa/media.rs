@@ -1,5 +1,6 @@
 // Downloading and decrypting WhatsApp media.
 use super::*;
+use whatsapp_rust::download::{DownloadLimits, DownloadParams};
 
 pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
     match cmd {
@@ -22,6 +23,16 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 };
                 match want {
                     MediaWant::File => ui_apply(move |b| b.on_media_file(&id, &path)),
+                    MediaWant::StickerSound => {
+                        let buffer = crate::media::bounded_blocking(move || {
+                            crate::media::temp_plain(&key, &path)
+                                .and_then(|p| crate::audio::decode_with_tempo(&p, 1.0))
+                        })
+                        .await;
+                        if let Some(buffer) = buffer {
+                            ui_apply(move |b| b.on_sticker_sound(&id, buffer));
+                        }
+                    }
                     MediaWant::Video => {
                         // Playable the moment the file is here; the
                         // poster follows when it is decoded.
@@ -31,7 +42,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                         }
                         let poster = crate::media::bounded_blocking(move || {
                             crate::media::temp_plain(&key, &path)
-                                .and_then(|p| crate::video::poster(&p, crate::media::BUBBLE_PX))
+                                .and_then(|p| crate::video::poster(&p, crate::media::bubble_px()))
                         })
                         .await;
                         if let Some(img) = poster {
@@ -45,7 +56,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                             let (key, path) = (key.clone(), path.clone());
                             crate::media::bounded_blocking(move || {
                                 crate::media::read_cached(&key, &path).and_then(|d| {
-                                    crate::media::decode_bytes(&d, crate::media::BUBBLE_PX)
+                                    crate::media::decode_bytes(&d, crate::media::bubble_px())
                                 })
                             })
                             .await
@@ -105,33 +116,39 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                         .await
                 };
                 if bytes.is_none() {
-                    let params = whatsapp_rust::download::DownloadParams::encrypted(
+                    match DownloadParams::encrypted(
                         direct_path,
                         &mk,
                         &sha256,
                         &enc_sha256,
                         0,
                         whatsapp_rust::wacore::download::MediaType::LinkThumbnail,
-                    );
-                    crate::media::wait_for_backoff().await;
-                    let mut attempt = {
-                        let _permit = sem.acquire().await;
-                        client.download(&params).await
-                    };
-                    if attempt
-                        .as_ref()
-                        .is_err_and(|e| crate::media::rate_limited(&e.to_string()))
-                    {
-                        crate::media::note_rate_limit();
-                        crate::media::wait_for_backoff().await;
-                        let _permit = sem.acquire().await;
-                        attempt = client.download(&params).await;
-                    }
-                    match attempt {
-                        Ok(data) => {
-                            let sealed = key.encrypt_bytes(&data);
-                            let _ = tokio::fs::write(&path, sealed).await;
-                            bytes = Some(data);
+                    ) {
+                        Ok(params) => {
+                            crate::media::wait_for_backoff().await;
+                            let mut attempt = {
+                                let _permit = sem.acquire().await;
+                                client.download(&params, DownloadLimits::default()).await
+                            };
+                            if attempt
+                                .as_ref()
+                                .is_err_and(|e| crate::media::rate_limited(&e.to_string()))
+                            {
+                                crate::media::note_rate_limit();
+                                crate::media::wait_for_backoff().await;
+                                let _permit = sem.acquire().await;
+                                attempt = client.download(&params, DownloadLimits::default()).await;
+                            }
+                            match attempt {
+                                Ok(data) => {
+                                    let sealed = key.encrypt_bytes(&data);
+                                    let _ = tokio::fs::write(&path, sealed).await;
+                                    bytes = Some(data);
+                                }
+                                Err(e) => {
+                                    eprintln!("[media] link thumbnail failed for {id}: {e}")
+                                }
+                            }
                         }
                         Err(e) => eprintln!("[media] link thumbnail failed for {id}: {e}"),
                     }

@@ -4,7 +4,35 @@ use super::*;
 impl Bridge {
     // The just-sent message flows through the normal pipeline; the later
     // echo from the server is deduplicated by id in the store.
-    pub fn stage_attachment(&mut self, preparation: crate::outbox::Preparation) -> bool {
+    // An attachment picked while the reply bar is open answers that message.
+    fn take_reply_for(&mut self, jid: &str, kind: &str) -> Option<crate::outbox::Quote> {
+        use whatsapp_rust::waproto::protobuf::Message as _;
+        if matches!(kind, "sticker" | "gif") {
+            return None;
+        }
+        let (chat, id) = self.reply_to.clone()?;
+        if self.store.canon(&chat) != self.store.canon(jid) {
+            return None;
+        }
+        let m = self.store.messages_for(&chat).iter().find(|m| m.id == id)?;
+        let quote = crate::outbox::Quote {
+            id: m.id.clone(),
+            chat_jid: m.jid.clone(),
+            sender_jid: if m.from_me {
+                self.self_jid.clone()
+            } else {
+                m.sender_jid.clone()
+            },
+            message: m.raw.as_ref()?.encode_to_vec(),
+        };
+        self.clear_reply();
+        Some(quote)
+    }
+
+    pub fn stage_attachment(&mut self, mut preparation: crate::outbox::Preparation) -> bool {
+        if preparation.quote.is_none() {
+            preparation.quote = self.take_reply_for(&preparation.jid, &preparation.kind);
+        }
         let key = format!("store:preparation:{}", preparation.id);
         let result = serde_json::to_string(&preparation)
             .map_err(|e| e.to_string())
@@ -81,7 +109,24 @@ impl Bridge {
             return;
         };
         let message = match result {
-            Ok(message) => message,
+            Ok(mut message) => {
+                use whatsapp_rust::waproto::protobuf::Message as _;
+                if let Some(quote) = &preparation.quote
+                    && let Ok(quoted) = wa::Message::decode_from_slice(&quote.message)
+                    && let Some(context) = crate::wa::quote_context(
+                        &preparation.jid,
+                        &crate::wa::QuoteRef {
+                            id: quote.id.clone(),
+                            sender_jid: quote.sender_jid.clone(),
+                            chat_jid: quote.chat_jid.clone(),
+                            message: std::sync::Arc::new(quoted),
+                        },
+                    )
+                {
+                    crate::wa::set_media_context(&mut message, context);
+                }
+                message
+            }
             Err(_) => {
                 self.show_preparation(&preparation, "outbox.failed");
                 return;

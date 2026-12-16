@@ -35,7 +35,7 @@ pub(super) async fn build_session(
     account: &str,
 ) -> Result<Session, Box<dyn std::error::Error + Send + Sync>> {
     let db_url = wa_session_path(account).to_string_lossy().into_owned();
-    let store = SqliteStore::new(&db_url).await?;
+    let store = SqliteStore::open(&db_url).await?;
     let bot = Bot::builder()
         .with_backend(store)
         .with_device_props(device_identity())

@@ -14,6 +14,18 @@ pub struct Preparation {
     pub data: Vec<u8>,
     pub in_rate: u32,
     pub view_once: bool,
+    // The message being answered, when the attachment was sent as a reply.
+    #[serde(default)]
+    pub quote: Option<Quote>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Quote {
+    pub id: String,
+    pub sender_jid: String,
+    pub chat_jid: String,
+    // The quoted message as protobuf.
+    pub message: Vec<u8>,
 }
 
 pub fn new_id() -> String {
@@ -87,7 +99,7 @@ mod raw_proto {
     use super::*;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as B64;
-    use whatsapp_rust::waproto::buffa::Message as _;
+    use whatsapp_rust::waproto::protobuf::Message as _;
 
     pub fn serialize<S: serde::Serializer>(
         message: &Arc<wa::Message>,
@@ -110,7 +122,7 @@ mod raw_proto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use whatsapp_rust::waproto::buffa::{Message as _, MessageField};
+    use whatsapp_rust::waproto::protobuf::{Message as _, MessageField};
 
     #[test]
     fn preparation_roundtrip_source_bytes() {
@@ -120,6 +132,7 @@ mod tests {
                 .flat_map(|sample| sample.to_le_bytes())
                 .collect();
             let preparation = Preparation {
+                quote: None,
                 id: new_id(),
                 jid: "123@s.whatsapp.net".into(),
                 kind: kind.into(),
@@ -160,15 +173,13 @@ mod tests {
     #[test]
     fn serde_roundtrip_text_and_media() {
         let text = crate::wa::build_text("123@s.whatsapp.net", "hello".into(), &None, vec![], None);
-        let media = wa::Message {
-            image_message: MessageField::some(wa::message::ImageMessage {
+        let media = pb!(wa::Message {
+            image_message: MessageField::some(pb!(wa::message::ImageMessage {
                 caption: Some("photo".into()),
                 media_key: Some(vec![1, 2, 3]),
                 direct_path: Some("/media/photo".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
+            })),
+        });
         for message in [text, media] {
             let entry = Entry::new(
                 "stable-id".into(),

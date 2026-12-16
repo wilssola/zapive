@@ -123,9 +123,9 @@ impl Bridge {
     }
 
     pub fn on_audio_ready(&mut self, id: &str, rate_idx: usize, buffer: crate::audio::AudioBuffer) {
-        if self.audio_buffers.len() > 8 {
-            self.audio_buffers.clear();
-        }
+        // Decoded PCM is tens of megabytes for a long note: keep only the
+        // note being played, at whichever speeds it was rendered.
+        self.audio_buffers.retain(|(held, _), _| held == id);
         let duration = buffer.duration_secs() * RATES[rate_idx];
         if let Some(a) = &mut self.audio
             && a.id == id

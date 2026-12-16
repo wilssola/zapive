@@ -128,12 +128,24 @@ impl Bridge {
 
     // The window went to the taskbar/tray (or came back). Cosmetic timers
     // sleep meanwhile; after 30 s idle the working set is handed back.
+    // With nobody at the window, hand the pages back. Windows faults the few
+    // still needed in again from its standby list; committed memory does not
+    // change. Anything being played or a call keeps its pages.
+    pub fn release_idle_memory(&mut self) {
+        let playing = self.audio.as_ref().is_some_and(|a| !a.paused);
+        if playing || self.call.is_some() || self.ui.get_video_open() {
+            return;
+        }
+        crate::platform::trim_working_set();
+    }
+
     pub fn set_window_idle(&mut self, idle: bool) {
         if self.window_idle == idle {
             return;
         }
         self.window_idle = idle;
         if idle {
+            self.mute_sticker();
             self.anim_timer.stop();
             self.zoom_timer.stop();
             let since = Instant::now();
@@ -167,6 +179,7 @@ impl Bridge {
             self.ui.set_pairing_code(t("error.invalid_number").into());
             return;
         }
+        self.pairing_rejection = None;
         self.ui.set_pairing_code(t("pairing.generating").into());
         self.wa.send(Cmd::PairWithCode(digits));
     }
@@ -176,7 +189,10 @@ impl Bridge {
     pub fn on_qr(&mut self, code: &str) {
         self.finish_loading();
         self.ui.set_qr_image(qr_image(code));
-        self.ui.set_status_text(t("status.scan_qr").into());
+        // The next code of the rotation must not hide why the last scan
+        // was refused.
+        let status = self.pairing_rejection.unwrap_or("status.scan_qr");
+        self.ui.set_status_text(t(status).into());
     }
 
     pub fn on_pairing_code(&mut self, pretty: &str) {
@@ -194,12 +210,21 @@ impl Bridge {
         self.ui.set_pairing_code(t(key).into());
     }
 
+    // The phone answered but linking did not go through. Shown in both the
+    // QR and the phone-number forms, until another attempt starts.
+    pub fn on_link_rejected(&mut self, key: &'static str) {
+        self.on_pairing_failed_with(key);
+        self.pairing_rejection = Some(key);
+        self.ui.set_status_text(t(key).into());
+    }
+
     pub fn on_status(&mut self, text: &str) {
         self.ui.set_status_text(text.into());
         self.outbox_connected = false;
     }
 
     pub fn on_open(&mut self, pn: &str, lid: &str, name: &str) {
+        self.pairing_rejection = None;
         self.ui.set_alert_open(false);
         self.ui.set_status_text(t("status.connected").into());
         if self.ui.get_screen() == "login" {
@@ -221,7 +246,15 @@ impl Bridge {
         self.registered = true;
         self.wa.send(Cmd::SyncNewsletters);
         self.catchup_connected();
+        // Our two ids are one person, so the conversation with ourselves is
+        // one too.
+        if !pn.is_empty() && !lid.is_empty() {
+            self.store
+                .learn_alias(&normalize_jid(lid), &normalize_jid(pn));
+        }
         self.store.set_self(&[pn, lid]);
+        // Asked again after each connection; the list itself does the asking.
+        self.requested_lids.clear();
         // A LID-primary session may carry no phone jid at all; our own
         // rows (voice notes, search hits) still need an identity.
         self.self_jid = me;
@@ -282,6 +315,13 @@ impl Bridge {
         self.ui.set_alert_open(true);
     }
 
+    pub fn on_temporary_ban(&mut self, hours: u64) {
+        self.on_fatal("offline");
+        self.ui.set_alert_title(t("alert.ban_title").into());
+        self.ui
+            .set_alert_text(ta("alert.ban_body", &[&hours.to_string()]).into());
+    }
+
     pub fn on_logged_out(&mut self) {
         self.finish_loading();
         self.end_initial_sync();
@@ -332,6 +372,7 @@ impl Bridge {
         self.ui.set_mention_open(false);
         self.ui.set_details_open(false);
         self.cancel_preview();
+        self.mute_sticker();
         self.current_jid = None;
         self.ui.set_typing_members(ModelRc::default());
         self.ui.set_typing_extra(0);
@@ -349,6 +390,7 @@ impl Bridge {
     pub(super) fn wipe_conversations(&mut self) {
         self.ui.set_details_open(false);
         self.cancel_preview();
+        self.mute_sticker();
         self.current_jid = None;
         self.ui.set_typing_members(ModelRc::default());
         self.ui.set_typing_extra(0);
@@ -409,6 +451,7 @@ impl Bridge {
         self.waves.clear();
         self.avatars.clear();
         self.requested_avatars.clear();
+        self.requested_lids.clear();
         self.avatar_tries.clear();
         self.media_inflight.clear();
         self.media_previews.clear();

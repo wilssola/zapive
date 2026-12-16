@@ -3,6 +3,22 @@
 
 slint::include_modules!();
 
+// whatsapp-rust 0.8 marks the protobuf types `non_exhaustive`, which rules out
+// struct literals. This keeps their shape: start from the default and assign.
+// It must stay above the `mod` lines to be visible inside them.
+macro_rules! pb {
+    ($ty:ty { $($field:ident: $value:expr),* $(,)? }) => {{
+        let mut message = <$ty>::default();
+        $(message.$field = $value;)*
+        message
+    }};
+    ($ty:ty { $($field:ident: $value:expr,)* ..$base:expr }) => {{
+        let mut message: $ty = $base;
+        $(message.$field = $value;)*
+        message
+    }};
+}
+
 mod audio;
 mod bridge;
 mod call;
@@ -182,6 +198,7 @@ fn main() {
     ui.set_blur_photos(app_vault.setting_get("privacy_blur_photos").as_deref() == Some("1"));
     ui.set_blur_messages(app_vault.setting_get("privacy_blur_messages").as_deref() == Some("1"));
     ui.set_blur_media(app_vault.setting_get("privacy_blur_media").as_deref() == Some("1"));
+    let idle_trim = slint::Timer::default();
     {
         use slint::winit_030::{
             EventResult, WinitWindowAccessor,
@@ -190,7 +207,25 @@ fn main() {
         let handle = ui.as_weak();
         let mut cursor = None;
         let mut right_press_consumed = false;
+        let last_input = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+        let seen_input = last_input.clone();
+        idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_AFTER, move || {
+            if seen_input.get().elapsed() >= IDLE_TRIM_AFTER {
+                bridge::ui_apply(|b| b.release_idle_memory());
+            }
+        });
+        let mut message_drag = bridge::MessageDrag::default();
         ui.window().on_winit_window_event(move |window, event| {
+            media::set_display_scale(f64::from(window.scale_factor()));
+            if matches!(
+                event,
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::KeyboardInput { .. }
+            ) {
+                last_input.set(std::time::Instant::now());
+            }
             match event {
                 WindowEvent::CursorMoved { position, .. } => {
                     cursor = Some(*position);
@@ -198,13 +233,29 @@ fn main() {
                         let p = position.to_logical::<f32>(f64::from(window.scale_factor()));
                         ui.set_pointer_x(p.x);
                         ui.set_pointer_y(p.y);
+                        message_drag.moved(&ui, p.x, p.y);
                     }
                 }
                 WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
                     cursor = None;
+                    if matches!(event, WindowEvent::Focused(false)) {
+                        message_drag.released();
+                    }
                     if let Some(ui) = handle.upgrade() {
                         ui.set_pointer_x(-1.0);
                         ui.set_pointer_y(-1.0);
+                    }
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if *state == ElementState::Released {
+                        message_drag.released();
+                    } else if let (Some(ui), Some(position)) = (handle.upgrade(), cursor) {
+                        let p = position.to_logical::<f32>(f64::from(window.scale_factor()));
+                        message_drag.pressed(&ui, p.x, p.y);
                     }
                 }
                 WindowEvent::MouseInput {
@@ -593,6 +644,8 @@ fn select_renderer() -> GraphicsStart {
     };
     GraphicsStart { active, marked }
 }
+
+const IDLE_TRIM_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 static MARKER_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

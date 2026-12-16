@@ -90,9 +90,42 @@ pub(super) async fn executor(
             Cmd::MediaKey(key) => {
                 media_key = key;
             }
-            Cmd::Start | Cmd::Resume => {
+            Cmd::Start => {
                 let client = session.client.clone();
                 tokio::spawn(async move { client.run().await });
+            }
+            // After a conflict or HaltRetries the old client is finished for
+            // good; only a new one over the same database connects again.
+            Cmd::Resume => {
+                if let Some(live) = take_live() {
+                    live.handle.hangup_local().await;
+                }
+                let _ = session.client.shutdown().await;
+                let account = session.account.clone();
+                drop(ctx);
+                drop(session);
+                match build_session(cmd_tx.clone(), &account).await {
+                    Ok(next) => session = next,
+                    Err(e) => {
+                        eprintln!("[wa] session rebuild failed: {e}");
+                        let msg = t("status.connect_failed");
+                        ui_apply(move |b| b.on_status(&msg));
+                        return;
+                    }
+                }
+            }
+            Cmd::LearnLids(lids) => {
+                let client = session.client.clone();
+                tokio::spawn(async move {
+                    let mut pairs = Vec::new();
+                    for lid in lids {
+                        let Some(jid) = parse_jid(&lid) else { continue };
+                        if let Ok(Some(entry)) = client.get_lid_pn_entry(&jid).await {
+                            pairs.push((lid, format!("{}@s.whatsapp.net", entry.phone_number)));
+                        }
+                    }
+                    ui_apply(move |b| b.on_lids(&pairs));
+                });
             }
             Cmd::PairWithCode(digits) => {
                 let client = session.client.clone();
@@ -116,10 +149,11 @@ pub(super) async fn executor(
             Cmd::Logout => {
                 // Dispatches Event::LoggedOut, which routes back here as
                 // ResetSession.
-                session.client.logout().await;
+                // Local cleanup follows from the event either way.
+                let _ = session.client.logout().await;
             }
             Cmd::HaltRetries => {
-                session.client.disconnect().await;
+                let _ = session.client.shutdown().await;
                 ui_apply(|b| b.on_fatal("offline"));
             }
             Cmd::SwitchAccount(account) => {
@@ -132,7 +166,7 @@ pub(super) async fn executor(
                         .await;
                     live.handle.hangup_local().await;
                 }
-                session.client.disconnect().await;
+                let _ = session.client.shutdown().await;
                 let previous = session.account.clone();
                 drop(ctx);
                 drop(session);
@@ -165,7 +199,7 @@ pub(super) async fn executor(
                 }
             }
             Cmd::ResetSession => {
-                session.client.disconnect().await;
+                let _ = session.client.shutdown().await;
                 let account = session.account.clone();
                 drop(ctx);
                 drop(session);
@@ -201,7 +235,7 @@ pub(super) async fn executor(
                         .await;
                     live.handle.hangup_local().await;
                 }
-                session.client.disconnect().await;
+                let _ = session.client.shutdown().await;
                 return;
             }
         }

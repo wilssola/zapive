@@ -60,6 +60,35 @@ pub struct QuoteRef {
     pub message: Arc<wa::Message>,
 }
 
+pub fn quote_context(jid: &str, q: &QuoteRef) -> Option<wa::ContextInfo> {
+    let sender = parse_jid(&q.sender_jid)?;
+    let source = parse_jid(&q.chat_jid)?;
+    let to = parse_jid(jid)?;
+    Some(whatsapp_rust::proto_helpers::build_quote_context_with_info(
+        q.id.clone(),
+        &sender,
+        &source,
+        &to,
+        &q.message,
+    ))
+}
+
+// Makes an outgoing media message a reply. Stickers are left alone.
+pub fn set_media_context(message: &mut wa::Message, context: wa::ContextInfo) -> bool {
+    if let Some(media) = message.image_message.as_option_mut() {
+        media.context_info = context.into();
+    } else if let Some(media) = message.video_message.as_option_mut() {
+        media.context_info = context.into();
+    } else if let Some(media) = message.document_message.as_option_mut() {
+        media.context_info = context.into();
+    } else if let Some(media) = message.audio_message.as_option_mut() {
+        media.context_info = context.into();
+    } else {
+        return false;
+    }
+    true
+}
+
 pub fn build_text(
     jid: &str,
     body: String,
@@ -68,32 +97,51 @@ pub fn build_text(
     mention_all: Option<String>,
 ) -> wa::Message {
     use whatsapp_rust::proto_helpers::MessageBuilderExt as _;
-    let mut ctx = quote.as_ref().and_then(|q| {
-        let sender = parse_jid(&q.sender_jid)?;
-        let source = parse_jid(&q.chat_jid)?;
-        let to = parse_jid(jid)?;
-        Some(whatsapp_rust::proto_helpers::build_quote_context_with_info(
-            q.id.clone(),
-            &sender,
-            &source,
-            &to,
-            &q.message,
-        ))
-    });
+    let mut ctx = quote.as_ref().and_then(|q| quote_context(jid, q));
     if !mentions.is_empty() || mention_all.is_some() {
         let mut info = ctx.take().unwrap_or_default();
         info.mentioned_jid = mentions;
         if let Some(subject) = mention_all {
-            info.group_mentions = vec![wa::GroupMention {
+            info.group_mentions = vec![pb!(wa::GroupMention {
                 group_jid: Some(jid.into()),
                 group_subject: Some(subject),
-            }];
+            })];
         }
         ctx = Some(info);
     }
     match ctx {
         Some(ctx) => wa::Message::text_with_context(body, ctx),
         None => wa::Message::text(body),
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+
+    #[test]
+    fn an_image_can_be_sent_as_a_reply_and_a_sticker_is_not_touched() {
+        let jid = "5511900000000@s.whatsapp.net";
+        let quote = QuoteRef {
+            id: "ORIGINAL".into(),
+            sender_jid: jid.into(),
+            chat_jid: jid.into(),
+            message: Arc::new(pb!(wa::Message {
+                conversation: Some("pergunta".into()),
+            })),
+        };
+        let context = quote_context(jid, &quote).unwrap();
+        let mut image = wa::Message::default();
+        image.image_message = wa::message::ImageMessage::default().into();
+        assert!(set_media_context(&mut image, context.clone()));
+        let sent = image.image_message.as_option().unwrap();
+        assert_eq!(
+            sent.context_info.as_option().unwrap().stanza_id.as_deref(),
+            Some("ORIGINAL")
+        );
+        let mut sticker = wa::Message::default();
+        sticker.sticker_message = wa::message::StickerMessage::default().into();
+        assert!(!set_media_context(&mut sticker, context));
     }
 }
 
@@ -111,6 +159,8 @@ pub enum MediaWant {
     Sticker,
     // Extract looping GIF frames from the clip.
     Gif,
+    // Cache and decode the sound of a sticker, to play it right away.
+    StickerSound,
     // Just cache the file (audio, documents).
     File,
     // Cache the clip and decode its first picture for the bubble: the
@@ -143,6 +193,8 @@ pub enum Cmd {
     // early event is lost.
     Start,
     PairWithCode(String),
+    // Ask the library which phone numbers these lids belong to.
+    LearnLids(Vec<String>),
     // From the fatal modal's button: reconnect after conflict/offline.
     Resume,
     Logout,
@@ -416,6 +468,8 @@ pub struct HistoryChunk {
     pub chats: Vec<HistChat>,
     pub messages: Vec<wa::WebMessageInfo>,
     pub pushnames: Vec<(String, String)>,
+    // (lid, phone number) pairs the history names for its conversations.
+    pub aliases: Vec<(String, String)>,
 }
 
 // A group's roster and settings, flattened for the UI thread.

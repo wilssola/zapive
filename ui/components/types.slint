@@ -289,6 +289,9 @@ export struct MessageItem {
     senderNumber: string,
     senderLabel: string,
     sticker: bool,
+    // A sticker that plays a sound when tapped.
+    hasSound: bool,
+    soundOn: bool,
     gif: bool,
     // "1:23" on a video bubble; empty for GIFs.
     videoLen: string,

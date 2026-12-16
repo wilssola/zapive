@@ -1071,6 +1071,12 @@ msgstr "Linking with a phone number is not available for this account. Use the Q
 msgid "pairing.qr_expired"
 msgstr "The QR code expired before it was scanned. Restart Zapive to get a new one."
 
+msgid "pairing.rejected"
+msgstr "WhatsApp could not finish linking this device. Scan a new QR code or request a new pairing code."
+
+msgid "pairing.multidevice_required"
+msgstr "Your phone scanned the code without multi-device support. Update WhatsApp on your phone and try again."
+
 msgid "pairing.outdated"
 msgstr "This version of Zapive is too old for WhatsApp. Update Zapive and try again."
 
@@ -1487,6 +1493,12 @@ msgstr "Cannot reach WhatsApp"
 
 msgid "alert.offline_body"
 msgstr "Zapive has been retrying without success. Check the connection and try again."
+
+msgid "alert.ban_title"
+msgstr "Account temporarily banned"
+
+msgid "alert.ban_body"
+msgstr "WhatsApp temporarily banned this account. Try again in about {0} h."
 
 msgid "alert.retry"
 msgstr "Try again"
@@ -2341,6 +2353,9 @@ msgstr "Go to quoted message"
 
 msgid "accessibility.open_video"
 msgstr "Play video"
+
+msgid "accessibility.play_sticker_sound"
+msgstr "Play sticker sound"
 
 msgid "accessibility.open_image"
 msgstr "Open image"

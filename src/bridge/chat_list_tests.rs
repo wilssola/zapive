@@ -14,22 +14,19 @@ fn text_message(jid: &str, id: &str, timestamp: i64) -> StoredMessage {
 }
 
 fn history_web(remote: &str, id: &str, timestamp: u64) -> wa::WebMessageInfo {
-    wa::WebMessageInfo {
-        key: Some(wa::MessageKey {
+    pb!(wa::WebMessageInfo {
+        key: Some(pb!(wa::MessageKey {
             id: Some(id.into()),
             remote_jid: Some(remote.into()),
             from_me: Some(false),
-            ..Default::default()
-        })
+        }))
         .into(),
-        message: Some(wa::Message {
+        message: Some(pb!(wa::Message {
             conversation: Some(format!("body {id}")),
-            ..Default::default()
-        })
+        }))
         .into(),
         message_timestamp: Some(timestamp),
-        ..Default::default()
-    }
+    })
 }
 
 fn hist_chat(jid: &str, name: Option<&str>, timestamp: i64) -> HistChat {
@@ -72,6 +69,7 @@ fn apply_chunk(store: &mut Store, chunk: &HistoryChunk) -> usize {
 
 fn chunk(chats: Vec<HistChat>, messages: Vec<wa::WebMessageInfo>) -> HistoryChunk {
     HistoryChunk {
+        aliases: Vec::new(),
         on_demand: false,
         progress: None,
         chats,

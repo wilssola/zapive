@@ -340,30 +340,53 @@ impl Bridge {
         if (y - anchor_y).abs() < 8.0 && !self.select_mode {
             return;
         }
-        let (lo, hi) = (anchor_y.min(y), anchor_y.max(y));
-        let epoch = self.geom_epoch;
+        if let Some(target) = row_at(&self.row_geom, self.geom_epoch, y) {
+            self.select_between(&anchor_id, &target);
+        }
+    }
+
+    // A drag that began on a bubble's text. It stays a text selection until
+    // the pointer reaches another message, then picks whole messages.
+    pub(super) fn text_drag(&mut self, from_y: f32, to_y: f32) {
+        if self.drag_anchor.is_none() {
+            let Some(anchor) = row_at(&self.row_geom, self.geom_epoch, from_y) else {
+                return;
+            };
+            self.drag_anchor = Some((anchor, from_y));
+        }
+        let Some((anchor_id, _)) = self.drag_anchor.clone() else {
+            return;
+        };
+        let Some(target) = row_at(&self.row_geom, self.geom_epoch, to_y) else {
+            return;
+        };
+        if !self.select_mode {
+            if target == anchor_id {
+                return;
+            }
+            // Ctrl+C has to reach the window, not the bubble being left.
+            self.ui.invoke_focus_messages();
+        }
+        self.select_between(&anchor_id, &target);
+    }
+
+    // By position in the conversation rather than on screen, so rows that
+    // scrolled out of view during the drag stay selected.
+    fn select_between(&mut self, anchor: &str, target: &str) {
         let Some(jid) = self.current_jid.clone() else {
             return;
         };
-        let mut wanted: Vec<String> = self
-            .row_geom
-            .iter()
-            .filter(|(_, (_, _, e))| *e == epoch)
-            .filter(|(_, (ry, rh, _))| *ry <= hi && ry + rh >= lo)
-            .map(|(id, _)| id.clone())
-            .collect();
-        if !wanted.iter().any(|w| w == &anchor_id) {
-            wanted.push(anchor_id);
-        }
-        // Only real messages, in conversation order.
-        let ordered: Vec<String> = self
+        let ordered: Vec<(&str, bool)> = self
             .store
             .messages_for(&jid)
             .iter()
-            .filter(|m| m.kind != MessageKind::System && wanted.iter().any(|w| w == &m.id))
-            .map(|m| m.id.clone())
+            .map(|m| (m.id.as_str(), m.kind != MessageKind::System))
             .collect();
-        self.set_selection(ordered);
+        let ids = ids_between(&ordered, anchor, target);
+        if !ids.is_empty() && ids != self.selected {
+            self.set_selection(ids);
+            self.ui.set_select_count(self.selected.len() as i32);
+        }
     }
 
     pub(super) fn set_selection(&mut self, ids: Vec<String>) {
@@ -386,5 +409,62 @@ impl Bridge {
             }
         }
         self.ui.set_select_count(self.selected.len() as i32);
+    }
+}
+
+// The row under `y`, or the closest one when `y` falls between two or
+// beyond the loaded ones. Only rows placed since the last scroll count.
+fn row_at(geom: &HashMap<String, (f32, f32, u32)>, epoch: u32, y: f32) -> Option<String> {
+    geom.iter()
+        .filter(|(_, (_, _, placed))| *placed == epoch)
+        .map(|(id, (top, height, _))| {
+            let distance = (top - y).max(y - (top + height)).max(0.0);
+            (distance, id)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)))
+        .map(|(_, id)| id.clone())
+}
+
+// Selectable ids from `anchor` to `target`, whichever comes first, in
+// conversation order. `ordered` pairs each id with whether it can be picked.
+fn ids_between(ordered: &[(&str, bool)], anchor: &str, target: &str) -> Vec<String> {
+    let find = |id: &str| ordered.iter().position(|(known, _)| *known == id);
+    let (Some(a), Some(b)) = (find(anchor), find(target)) else {
+        return Vec::new();
+    };
+    ordered[a.min(b)..=a.max(b)]
+        .iter()
+        .filter(|(_, selectable)| *selectable)
+        .map(|(id, _)| id.to_string())
+        .collect()
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+
+    fn rows() -> HashMap<String, (f32, f32, u32)> {
+        HashMap::from([
+            ("a".to_string(), (0.0, 40.0, 7)),
+            ("b".to_string(), (50.0, 40.0, 7)),
+            ("stale".to_string(), (0.0, 500.0, 6)),
+        ])
+    }
+
+    #[test]
+    fn the_pointer_picks_the_row_under_or_nearest_to_it() {
+        assert_eq!(row_at(&rows(), 7, 10.0).as_deref(), Some("a"));
+        assert_eq!(row_at(&rows(), 7, 48.0).as_deref(), Some("b"));
+        assert_eq!(row_at(&rows(), 7, 900.0).as_deref(), Some("b"));
+        assert_eq!(row_at(&rows(), 7, -30.0).as_deref(), Some("a"));
+        assert_eq!(row_at(&rows(), 9, 10.0), None);
+    }
+
+    #[test]
+    fn a_range_runs_in_conversation_order_in_both_directions() {
+        let ordered = [("1", true), ("sys", false), ("2", true), ("3", true)];
+        assert_eq!(ids_between(&ordered, "1", "2"), ["1", "2"]);
+        assert_eq!(ids_between(&ordered, "3", "1"), ["1", "2", "3"]);
+        assert!(ids_between(&ordered, "1", "gone").is_empty());
     }
 }

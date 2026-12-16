@@ -39,6 +39,7 @@ mod chats;
 mod composer;
 mod conversation;
 mod documents;
+mod drag;
 mod dropped;
 mod helpers;
 mod history;
@@ -62,6 +63,7 @@ mod wiring;
 
 use self::audio::*;
 use self::calls::*;
+pub use self::drag::MessageDrag;
 pub use self::dropped::handle_file_drop_event;
 use self::helpers::*;
 use self::history::*;
@@ -109,6 +111,8 @@ pub struct Bridge {
     refresh_queued: bool,
     save_queued: bool,
     pending_registered: bool,
+    // Message id of why the phone's last scan was refused, while it applies.
+    pub(crate) pairing_rejection: Option<&'static str>,
     // Accounts: which one is loaded, the wa.rs session epoch its events
     // carry, whether it is paired right now, and the switcher's rows.
     account: String,
@@ -137,10 +141,14 @@ pub struct Bridge {
     avatar_blurs: HashMap<String, slint::Image>,
     // Least recently stored first; bounds `avatars`.
     avatar_order: std::collections::VecDeque<String>,
+    // First visible chat row and how many fit.
+    chat_window: (usize, usize),
     // The window is minimized or hidden: non-essential timers sleep.
     window_idle: bool,
     idle_since: Option<Instant>,
     requested_avatars: HashSet<String>,
+    // Lids already asked about, once per session.
+    requested_lids: HashSet<String>,
     avatar_tries: HashMap<String, u32>,
     media_inflight: HashSet<String>,
     media_previews: HashMap<String, slint::Image>,
@@ -168,6 +176,10 @@ pub struct Bridge {
     media_key: crate::vault::KeyHandle,
     // Voice-note playback and recording.
     audio: Option<AudioState>,
+    // The sticker sound being heard; a new tap replaces it.
+    sticker_sound: Option<crate::audio::Player>,
+    // Message whose sticker is unmuted, from the tap until the sound ends.
+    sticker_sound_id: Option<String>,
     audio_rate_idx: usize,
     audio_buffers: HashMap<(String, usize), crate::audio::AudioBuffer>,
     audio_timer: slint::Timer,
@@ -468,6 +480,9 @@ mod idle_event_tests {
     use whatsapp_rust::types::message::{MessageInfo, MessageSource};
     use whatsapp_rust::waproto::whatsapp as wa;
 
+    // Both UI tests install a Bridge on the one UI thread; they take turns.
+    static BRIDGE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     const IDLE_GROUP: &str = "120363000000000001@g.us";
     const ACTIVE_GROUP: &str = "120363000000000002@g.us";
 
@@ -493,13 +508,12 @@ mod idle_event_tests {
             },
             id: id.into(),
             push_name: "Fixture Sender".into(),
-            timestamp: whatsapp_rust::chrono::Utc::now(),
+            timestamp: whatsapp_rust::wacore::time::now_utc(),
             ..Default::default()
         };
-        let message = wa::Message {
+        let message = pb!(wa::Message {
             conversation: Some(text.to_string()),
-            ..Default::default()
-        };
+        });
         let inbound = InboundMessage::builder()
             .message(Arc::new(message))
             .info(Arc::new(info))
@@ -568,7 +582,61 @@ mod idle_event_tests {
     }
 
     #[test]
+    fn a_text_drag_selects_messages_only_once_it_leaves_its_bubble() {
+        let _turn = BRIDGE_TEST.lock().unwrap_or_else(|held| held.into_inner());
+        const GROUP: &str = "120363000000000003@g.us";
+        let path = std::env::temp_dir().join(format!("zapive-drag-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = path.to_string_lossy().to_string();
+        ui_thread::run(move |done| {
+            let ui = AppWindow::new().expect("create Slint component");
+            wiring::install(&ui, WaService::detached());
+            apply_now(|b| {
+                let mut vault = Vault::open_at(&db).expect("temp vault");
+                vault.open().expect("open temp vault");
+                b.vault = Some(vault);
+                b.epoch = 0;
+                b.notifications = false;
+                b.ui.set_message_sound(false);
+            });
+            deliver(group_batch(GROUP, "DRAG-1", "first"));
+            deliver(group_batch(GROUP, "DRAG-2", "second"));
+            deliver(group_batch(GROUP, "DRAG-3", "third"));
+            slint::Timer::single_shot(Duration::from_millis(400), move || {
+                let seen = Cell::new((false, Vec::new(), Vec::new()));
+                apply_now(|b| {
+                    b.current_jid = Some(GROUP.to_string());
+                    for (row, id) in ["DRAG-1", "DRAG-2", "DRAG-3"].iter().enumerate() {
+                        let top = row as f32 * 100.0;
+                        b.row_geom.insert(id.to_string(), (top, 80.0, b.geom_epoch));
+                    }
+                    b.text_drag(10.0, 60.0);
+                    let inside = b.select_mode;
+                    b.text_drag(10.0, 250.0);
+                    let all = b.selected.clone();
+                    b.text_drag(10.0, 120.0);
+                    seen.set((inside, all, b.selected.clone()));
+                });
+                let (inside, all, back) = seen.into_inner();
+                drop(ui);
+                done(
+                    if !inside
+                        && all == ["DRAG-1", "DRAG-2", "DRAG-3"]
+                        && back == ["DRAG-1", "DRAG-2"]
+                    {
+                        Ok(())
+                    } else {
+                        Err(format!("inside: {inside}; all: {all:?}; back: {back:?}"))
+                    },
+                );
+            });
+        });
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn group_message_updates_chat_list_without_navigation_idle_and_active() {
+        let _turn = BRIDGE_TEST.lock().unwrap_or_else(|held| held.into_inner());
         let path =
             std::env::temp_dir().join(format!("zapive-red-bug006-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);

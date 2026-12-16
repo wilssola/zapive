@@ -144,6 +144,7 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         refresh_queued: false,
         save_queued: false,
         pending_registered: false,
+        pairing_rejection: None,
         account: String::new(),
         epoch: 0,
         registered: false,
@@ -159,6 +160,7 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         avatars: HashMap::new(),
         avatar_blurs: HashMap::new(),
         requested_avatars: HashSet::new(),
+        requested_lids: HashSet::new(),
         avatar_tries: HashMap::new(),
         media_inflight: HashSet::new(),
         media_previews: HashMap::new(),
@@ -176,11 +178,14 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         anim_timer: slint::Timer::default(),
         activity_timer: slint::Timer::default(),
         avatar_order: std::collections::VecDeque::new(),
+        chat_window: (0, 20),
         window_idle: false,
         idle_since: None,
         stick_requeued: false,
         media_key: crate::vault::KeyHandle::default(),
         audio: None,
+        sticker_sound: None,
+        sticker_sound_id: None,
         audio_rate_idx: 0,
         audio_buffers: HashMap::new(),
         audio_timer: slint::Timer::default(),
@@ -979,6 +984,16 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
             b.geom_epoch = b.geom_epoch.wrapping_add(1);
             b.schedule_row_gc();
         });
+    });
+    ui.on_chats_window(|first, count| {
+        defer(move |b| {
+            b.chat_window = (first.max(0) as usize, count.max(1) as usize);
+            b.ensure_avatars();
+        });
+    });
+    ui.on_play_sticker_sound(|id| {
+        let id = id.to_string();
+        defer(move |b| b.play_sticker_sound(&id));
     });
     ui.on_download_media(|id| {
         let id = id.to_string();

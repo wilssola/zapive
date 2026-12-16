@@ -19,22 +19,6 @@ fn snippet(text: &str) -> String {
 impl Bridge {
     // ---- F2: starred messages ----
 
-    // Every star lives in `starred_ids`; messages of cold chats are not in
-    // memory, so each id is looked up in the vault before listing.
-    fn hydrate_starred(&mut self, only_chat: Option<&str>) {
-        let Some(vault) = &self.vault else { return };
-        if let Some(chat) = only_chat {
-            self.store.hydrate(vault, chat);
-            return;
-        }
-        let jids: Vec<String> = self.store.chats.keys().cloned().collect();
-        for jid in jids {
-            if !self.store.hydrated.contains(&jid) {
-                self.store.hydrate(vault, &jid);
-            }
-        }
-    }
-
     pub(super) fn open_starred(&mut self, current_only: bool) {
         let only = if current_only {
             self.current_jid.clone()
@@ -44,14 +28,20 @@ impl Bridge {
         if current_only && only.is_none() {
             return;
         }
-        self.hydrate_starred(only.as_deref());
-        let found: Vec<StoredMessage> = self
-            .store
-            .starred_messages(only.as_deref())
-            .into_iter()
-            .take(STARRED_LIMIT)
-            .cloned()
-            .collect();
+        let found: Vec<StoredMessage> = match (&self.vault, only.as_deref()) {
+            (Some(vault), None) => self.store.collect_starred(vault, STARRED_LIMIT),
+            (vault, only) => {
+                if let (Some(vault), Some(chat)) = (vault, only) {
+                    self.store.hydrate(vault, chat);
+                }
+                self.store
+                    .starred_messages(only)
+                    .into_iter()
+                    .take(STARRED_LIMIT)
+                    .cloned()
+                    .collect()
+            }
+        };
         let mut faces = Vec::new();
         let rows: Vec<StarredItem> = found
             .iter()
