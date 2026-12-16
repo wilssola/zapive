@@ -40,6 +40,7 @@ mod outbox;
 mod paths;
 mod pdf;
 mod platform;
+mod privacy;
 mod qr;
 mod search;
 mod single;
@@ -158,6 +159,7 @@ fn main() {
 
     fonts::install_emoji();
     let ui = AppWindow::new().expect("failed to create the main window");
+    privacy::install(&ui);
     watch_first_frame(&ui, &graphics);
     slint::select_bundled_translation(if use_pt { "pt" } else { "en_US" })
         .expect("selected bundled locale must exist");

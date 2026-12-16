@@ -1,6 +1,7 @@
 import { Avatar } from "avatar.slint";
 import { Theme } from "theme.slint";
 import { MemberItem } from "types.slint";
+import { Privacy } from "privacy-veil.slint";
 
 // Building blocks of the message list: delivery ticks, time cluster, media placeholder, typing dots.
 
@@ -75,18 +76,16 @@ export component MediaPlaceholder inherits TouchArea {
         clip: true;
         background: Theme.hover;
         Image {
-            source: root.preview;
+            source: root.privacy-blurred && !root.has-hover ? Privacy.blurred(root.preview) : root.preview;
             width: parent.width;
             height: parent.height;
             image-fit: cover;
-            opacity: root.privacy-blurred && !root.has-hover ? 0.05 : 1;
-            animate opacity { duration: 120ms; easing: ease-out; }
         }
         Rectangle {
             width: parent.width;
             height: parent.height;
             visible: root.privacy-blurred && !root.has-hover;
-            background: Theme.well;
+            background: #00000030;
             animate background { duration: 120ms; easing: ease-out; }
         }
         Rectangle {

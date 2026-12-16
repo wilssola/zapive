@@ -21,7 +21,7 @@ import { ModalLayer } from "modal.slint";
 import { MentionPicker } from "mention-picker.slint";
 import { DropOverlay } from "drop-overlay.slint";
 import { PinnedBanner } from "pinned-banner.slint";
-import { PrivacyVeil } from "privacy-veil.slint";
+import { Privacy, PrivacyVeil, PrivateText } from "privacy-veil.slint";
 import { PollComposerLayer } from "poll-composer.slint";
 import { SettingsLayer } from "settings-pane.slint";
 import { SilencedCallBanner } from "silenced-call-banner.slint";
@@ -60,10 +60,10 @@ export component AppWindow inherits Window {
     in property <[SilencedCall]> silenced-calls;
     callback answer-silenced-call(string);
     callback decline-silenced-call(string);
-    in-out property <bool> blur-names: false;
-    in-out property <bool> blur-photos: false;
-    in-out property <bool> blur-messages: false;
-    in-out property <bool> blur-media: false;
+    in-out property <bool> blur-names <=> Privacy.names;
+    in-out property <bool> blur-photos <=> Privacy.photos;
+    in-out property <bool> blur-messages <=> Privacy.messages;
+    in-out property <bool> blur-media <=> Privacy.media;
     in property <bool> window-active: true;
     callback style-changed(string);
     callback notifications-changed(bool);
@@ -1544,9 +1544,10 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 horizontal-stretch: 1;
                                 spacing: 4px;
-                                Text {
+                                PrivateText {
                                     text: st.name;
-                                    color: Theme.text;
+                                    hidden: Privacy.names && !st-touch.has-hover;
+                                    ink: Theme.text;
                                     font-size: 15px;
                                     overflow: elide;
                                 }
@@ -1650,9 +1651,10 @@ export component AppWindow inherits Window {
                                 alignment: center;
                                 horizontal-stretch: 1;
                                 spacing: 3px;
-                                Text {
+                                PrivateText {
                                     text: call.name;
-                                    color: Theme.text;
+                                    hidden: Privacy.names && !call-touch.has-hover;
+                                    ink: Theme.text;
                                     font-size: 15px;
                                     overflow: elide;
                                 }
@@ -1981,9 +1983,9 @@ export component AppWindow inherits Window {
                         height: 56px;
                         clip: true;
                         accessible-role: list-item;
-                        accessible-label: @tr("accessibility.chat_row", chat.name,
+                        accessible-label: @tr("accessibility.chat_row", root.blur-names ? @tr("privacy.hidden") : chat.name,
                             chat.unread > 0 ? @tr("accessibility.unread.one" | "accessibility.unread.other" % chat.unread) : "",
-                            chat.typing ? @tr("presence.typing") : chat.preview, chat.time);
+                            chat.typing ? @tr("presence.typing") : root.blur-messages ? @tr("privacy.hidden") : chat.preview, chat.time);
                         accessible-item-selectable: true;
                         accessible-item-selected: chat.jid == root.selected-jid;
                         accessible-item-index: i;
@@ -2243,9 +2245,10 @@ export component AppWindow inherits Window {
                                     horizontal-stretch: 1;
                                     HorizontalLayout {
                                         spacing: 6px;
-                                        Text {
+                                        PrivateText {
                                             text: hit.name;
-                                            color: Theme.text;
+                                            hidden: Privacy.names && !hit-touch.has-hover;
+                                            ink: Theme.text;
                                             font-size: 14px;
                                             overflow: elide;
                                             horizontal-stretch: 1;
@@ -2257,9 +2260,10 @@ export component AppWindow inherits Window {
                                             vertical-alignment: center;
                                         }
                                     }
-                                    Text {
+                                    PrivateText {
                                         text: hit.sender != "" ? hit.sender + ": " + hit.snippet : hit.snippet;
-                                        color: Theme.text-dim;
+                                        hidden: (Privacy.messages || (Privacy.names && hit.sender != "")) && !hit-touch.has-hover;
+                                        ink: Theme.text-dim;
                                         font-size: 13px;
                                         overflow: elide;
                                     }
@@ -2361,9 +2365,10 @@ export component AppWindow inherits Window {
                             }
                             VerticalLayout {
                                 alignment: center;
-                                Text {
+                                PrivateText {
                                     text: root.mini-audio-name;
-                                    color: white;
+                                    hidden: Privacy.names;
+                                    ink: white;
                                     font-size: 14px;
                                     overflow: elide;
                                 }
@@ -2564,7 +2569,7 @@ export component AppWindow inherits Window {
                         accessible-label: msg.kind == "system" ? msg.text
                             : msg.deleted ? @tr("message.deleted_by_sender")
                             : @tr("accessibility.message",
-                                msg.fromMe ? @tr("reactions.you") : msg.sender != "" ? msg.sender : root.current-chat-name,
+                                msg.fromMe ? @tr("reactions.you") : root.blur-names ? @tr("privacy.hidden") : msg.sender != "" ? msg.sender : root.current-chat-name,
                                 (msg.sticker ? @tr("preview.sticker")
                                     : msg.kind == "image" ? @tr("preview.photo")
                                     : msg.kind == "video" ? @tr("preview.video")
@@ -2949,6 +2954,7 @@ export component AppWindow inherits Window {
                                         spacing: 2px;
                                         if msg.cardKind != "reply-response": Text {
                                             text: msg.quoteName;
+                                            accessible-label: root.blur-names ? @tr("privacy.hidden") : self.text;
                                             animate opacity { duration: 120ms; easing: ease-out; }
                                             color: Theme.accent;
                                             font-size: 12px;
@@ -2959,6 +2965,7 @@ export component AppWindow inherits Window {
                                         }
                                         Text {
                                             text: msg.quoteText;
+                                            accessible-label: root.blur-messages ? @tr("privacy.hidden") : self.text;
                                             animate opacity { duration: 120ms; easing: ease-out; }
                                             color: Theme.text-dim;
                                             font-size: 12.5px;
@@ -3047,6 +3054,7 @@ export component AppWindow inherits Window {
                                             height: parent.height;
                                             radius: 6px;
                                             blur: 20px;
+                                            picture: msg.picture;
                                             tint: Theme.well;
                                         }
                                     }
@@ -3148,6 +3156,7 @@ export component AppWindow inherits Window {
                                         height: parent.height;
                                         radius: 6px;
                                         blur: 24px;
+                                        picture: msg.picture;
                                         tint: Theme.well;
                                     }
                                     if msg.hasSound: Rectangle {
@@ -3520,6 +3529,7 @@ export component AppWindow inherits Window {
                                             width: parent.width;
                                             height: parent.height;
                                             blur: 20px;
+                                            picture: msg.linkThumb;
                                             tint: Theme.well;
                                         }
                                     }
@@ -3851,6 +3861,8 @@ export component AppWindow inherits Window {
                             radius: 6px;
                             cover: true;
                             tint: msg.fromMe ? Theme.bubble-out : Theme.bubble-in;
+                            // A picture message shows its picture blurred, not text bars.
+                            picture: msg.kind == "image" || msg.kind == "video" || msg.kind == "sticker" ? msg.picture : msg.hasLinkThumb ? msg.linkThumb : @image-url("");
                         }
                         translation-card := Rectangle {
                             visible: msg-row.has-translation;
@@ -4216,16 +4228,18 @@ export component AppWindow inherits Window {
                                 padding-right: 8px;
                                 alignment: center;
                                 spacing: 2px;
-                                Text {
+                                PrivateText {
                                     text: root.reply-name;
-                                    color: Theme.accent;
+                                    hidden: Privacy.names;
+                                    ink: Theme.accent;
                                     font-size: 13px;
                                     font-weight: 700;
                                     overflow: elide;
                                 }
-                                Text {
+                                PrivateText {
                                     text: root.reply-text;
-                                    color: Theme.text-dim;
+                                    hidden: Privacy.messages;
+                                    ink: Theme.text-dim;
                                     font-size: 13px;
                                     overflow: elide;
                                 }
@@ -4837,7 +4851,8 @@ export component AppWindow inherits Window {
                                     font-weight: 600;
                                     overflow: elide;
                                     if root.blur-names && !head-touch.has-hover: PrivacyVeil {
-                                        width: parent.width;
+                                        x: 0;
+                                        width: min(parent.width, 180px);
                                         height: parent.height;
                                         radius: 3px;
                                         tint: Theme.header;
@@ -4850,7 +4865,8 @@ export component AppWindow inherits Window {
                                     wrap: no-wrap;
                                     overflow: elide;
                                     if root.blur-names && !head-touch.has-hover: PrivacyVeil {
-                                        width: parent.width;
+                                        x: 0;
+                                        width: min(parent.width, 180px);
                                         height: parent.height;
                                         radius: 3px;
                                         tint: Theme.header;

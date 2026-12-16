@@ -2528,3 +2528,6 @@ msgstr "Remover"
 
 msgid "settings.wallpaper.picture_failed"
 msgstr "Não foi possível usar essa imagem."
+
+msgid "privacy.hidden"
+msgstr "Oculto"

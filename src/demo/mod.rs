@@ -264,6 +264,7 @@ fn show(options: &Options) -> i32 {
         i18n::Locale::Pt
     });
     let ui = AppWindow::new().expect("failed to create the main window");
+    crate::privacy::install(&ui);
     slint::select_bundled_translation(if options.english { "en_US" } else { "pt" })
         .expect("selected bundled locale must exist");
     data::populate(&ui, options.english, options.group);
