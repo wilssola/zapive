@@ -419,6 +419,47 @@ pub fn unwrap_secret(stored: &str) -> Result<String, String> {
     Err("unknown key wrapping format".into())
 }
 
+pub fn backdrop_version() -> u32 {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    let known = unsafe { RtlGetVersion(&mut version).is_ok() };
+    if known && version.dwMajorVersion >= 10 {
+        version.dwBuildNumber
+    } else {
+        0
+    }
+}
+
+pub fn apply_material(
+    window: &slint::winit_030::winit::window::Window,
+    material: crate::material::Material,
+    dark: bool,
+) -> bool {
+    use crate::material::Material;
+    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
+    // Whatever was there first, so switching does not stack materials.
+    let _ = clear_mica(window);
+    let _ = clear_acrylic(window);
+    // Only Windows 10 reads the tint; Windows 11 brings its own.
+    let tint = if dark {
+        (18, 18, 18, 125)
+    } else {
+        (245, 245, 245, 125)
+    };
+    let applied = match material {
+        Material::Mica => apply_mica(window, Some(dark)),
+        Material::Acrylic => apply_acrylic(window, Some(tint)),
+        _ => return false,
+    };
+    applied
+        .inspect_err(|error| eprintln!("[glass] no system material: {error}"))
+        .is_ok()
+}
+
 #[cfg(test)]
 mod notification_tests {
     use super::xml_escape;

@@ -372,6 +372,7 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
         let style = style.to_string();
         defer(move |b| b.handle_style(&style));
     });
+    ui.on_material_changed(|index| defer(move |b| b.handle_material(index)));
     ui.on_notifications_changed(|enabled| defer(move |b| b.handle_notifications(enabled)));
     ui.on_call_silence_repeat_changed(|enabled| {
         defer(move |b| b.handle_call_silence_repeat(enabled))

@@ -128,6 +128,7 @@ self_update = { version = "1.3.0", default-features = false, features = ["rustls
 [target.'cfg(windows)'.dependencies]
 ct2rs = { version = "0.10", default-features = false, features = ["system", "cuda-dynamic-loading"] }
 tray-icon = { version = "0.26.1", default-features = false }
+window-vibrancy = "0.8.1"
 windows = { version = "0.58", features = [
     "Win32_Graphics",
     "Win32_Graphics_Dwm",

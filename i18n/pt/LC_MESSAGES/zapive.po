@@ -2492,3 +2492,12 @@ msgstr "Ouvir gravação"
 
 msgid "accessibility.stop_preview"
 msgstr "Parar de ouvir"
+
+msgid "settings.appearance.material"
+msgstr "Material da janela"
+
+msgid "settings.appearance.material.description"
+msgstr "O efeito do sistema por trás do estilo vidro."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automático"

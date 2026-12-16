@@ -12,6 +12,18 @@ impl Bridge {
         crate::platform::set_title_bar_theme(self.ui.get_dark_theme(), self.ui.get_glass());
     }
 
+    // Index 0 is "auto"; the rest follow `material::available`.
+    pub(super) fn handle_material(&mut self, index: i32) {
+        let key = usize::try_from(index - 1)
+            .ok()
+            .and_then(|i| crate::material::available().get(i))
+            .map_or(crate::material::AUTO, |m| m.key());
+        if let Some(vault) = &self.vault {
+            vault.setting_set("window_material", key);
+        }
+        crate::apply_native_backdrop(&self.ui, key);
+    }
+
     pub(super) fn handle_notifications(&mut self, enabled: bool) {
         self.notifications = enabled;
         self.ui.set_notifications(enabled);
@@ -188,6 +200,16 @@ impl Bridge {
             "dark" => self.ui.set_dark_theme(true),
             "light" => self.ui.set_dark_theme(false),
             _ => self.ui.set_dark_theme(crate::platform::system_dark()),
+        }
+        // The Windows 10 tint and the Mica variant follow the palette.
+        #[cfg(windows)]
+        {
+            let saved = self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.setting_get("window_material"))
+                .unwrap_or_default();
+            crate::apply_native_backdrop(&self.ui, &saved);
         }
         #[cfg(target_os = "macos")]
         {

@@ -13,8 +13,10 @@ use slint::winit_030::winit::raw_window_handle::{
 use slint::winit_030::winit::window::{Theme, Window};
 use window_vibrancy::{
     LiquidGlassOptions, NSGlassEffectViewStyle, NSVisualEffectMaterial, apply_liquid_glass,
-    apply_vibrancy,
+    apply_vibrancy, clear_liquid_glass, clear_vibrancy,
 };
+
+use crate::material::Material;
 
 struct Frame(NonNull<NSView>);
 
@@ -49,26 +51,38 @@ pub fn set_glass_appearance(window: &Window, theme_mode: &str) {
     });
 }
 
-// Liquid Glass on macOS 26, the older vibrancy material before it. `false`
-// leaves the window to the opaque palette.
-pub fn apply_glass_backdrop(window: &Window) -> bool {
+// 26 where Liquid Glass exists, 0 before it.
+pub fn backdrop_version() -> u32 {
+    if objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some() {
+        26
+    } else {
+        0
+    }
+}
+
+// `false` leaves the window to the opaque palette. The appearance follows
+// `set_glass_appearance`, so `_dark` is not needed here.
+pub fn apply_material(window: &Window, material: Material, _dark: bool) -> bool {
     let Some(frame) = frame_of(window) else {
         return false;
     };
-    let options = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular);
-    if apply_liquid_glass(&frame, options).is_ok() {
-        return true;
-    }
-    match apply_vibrancy(
-        &frame,
-        NSVisualEffectMaterial::UnderWindowBackground,
-        None,
-        None,
-    ) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("[glass] no system material: {error}");
-            false
-        }
-    }
+    // Whatever was there first, so switching does not stack materials.
+    let _ = clear_liquid_glass(&frame);
+    let _ = clear_vibrancy(&frame);
+    let applied = match material {
+        Material::LiquidGlass => apply_liquid_glass(
+            &frame,
+            LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular),
+        ),
+        Material::Vibrancy => apply_vibrancy(
+            &frame,
+            NSVisualEffectMaterial::UnderWindowBackground,
+            None,
+            None,
+        ),
+        _ => return false,
+    };
+    applied
+        .inspect_err(|error| eprintln!("[glass] no system material: {error}"))
+        .is_ok()
 }

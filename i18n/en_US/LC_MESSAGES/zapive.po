@@ -2490,3 +2490,12 @@ msgstr "Listen to recording"
 
 msgid "accessibility.stop_preview"
 msgstr "Stop listening"
+
+msgid "settings.appearance.material"
+msgstr "Window material"
+
+msgid "settings.appearance.material.description"
+msgstr "The system effect behind the glass style."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automatic"

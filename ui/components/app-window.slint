@@ -66,6 +66,9 @@ export component AppWindow inherits Window {
     in-out property <bool> blur-media: false;
     in property <bool> window-active: true;
     callback style-changed(string);
+    in property <[string]> material-labels;
+    in-out property <int> material-index: 0;
+    callback material-changed(int);
     callback notifications-changed(bool);
     callback notify-previews-changed(bool);
     callback message-sound-changed(bool);
@@ -5445,6 +5448,9 @@ export component AppWindow inherits Window {
         height: parent.height;
 
         theme-style <=> root.theme-style;
+        material-labels: root.material-labels;
+        material-index <=> root.material-index;
+        material-changed(a0) => { root.material-changed(a0); }
         notifications: root.notifications;
         notify-previews: root.notify-previews;
         call-silence-repeat: root.call-silence-repeat;
