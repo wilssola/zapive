@@ -7,15 +7,19 @@ pub enum GfxChoice {
     Skia,
     OpenGl,
     Software,
+    FemtoVg,
+    FemtoVgWgpu,
 }
 
 impl GfxChoice {
-    pub const ALL: [GfxChoice; 5] = [
+    pub const ALL: [GfxChoice; 7] = [
         GfxChoice::Auto,
         GfxChoice::Wgpu,
         GfxChoice::Skia,
         GfxChoice::OpenGl,
         GfxChoice::Software,
+        GfxChoice::FemtoVg,
+        GfxChoice::FemtoVgWgpu,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -25,6 +29,8 @@ impl GfxChoice {
             Self::Skia => "skia",
             Self::OpenGl => "opengl",
             Self::Software => "software",
+            Self::FemtoVg => "femtovg",
+            Self::FemtoVgWgpu => "femtovg-wgpu",
         }
     }
 
@@ -35,6 +41,8 @@ impl GfxChoice {
             "skia" => Some(Self::Skia),
             "opengl" => Some(Self::OpenGl),
             "software" => Some(Self::Software),
+            "femtovg" => Some(Self::FemtoVg),
+            "femtovg-wgpu" => Some(Self::FemtoVgWgpu),
             _ => None,
         }
     }
@@ -47,6 +55,8 @@ pub struct Compiled {
     pub skia_wgpu: bool,
     pub skia_software: bool,
     pub software: bool,
+    pub femtovg: bool,
+    pub femtovg_wgpu: bool,
 }
 
 impl Compiled {
@@ -61,6 +71,8 @@ impl Compiled {
             skia_wgpu: true,
             skia_software: true,
             software: true,
+            femtovg: true,
+            femtovg_wgpu: true,
         }
     }
 
@@ -72,17 +84,21 @@ impl Compiled {
             skia_wgpu: false,
             skia_software: true,
             software: false,
+            femtovg: false,
+            femtovg_wgpu: false,
         }
     }
 }
 
 #[cfg(test)]
-pub const VALID_RENDERER_NAMES: [&str; 5] = [
+pub const VALID_RENDERER_NAMES: [&str; 7] = [
     "skia",
     "skia-opengl",
     "skia-wgpu",
     "skia-software",
     "software",
+    "femtovg",
+    "femtovg-wgpu",
 ];
 
 pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
@@ -94,6 +110,8 @@ pub fn available_choices(compiled: &Compiled) -> Vec<GfxChoice> {
             GfxChoice::Skia => compiled.skia,
             GfxChoice::OpenGl => compiled.skia_opengl,
             GfxChoice::Software => compiled.software,
+            GfxChoice::FemtoVg => compiled.femtovg,
+            GfxChoice::FemtoVgWgpu => compiled.femtovg_wgpu,
         })
         .collect()
 }
@@ -119,6 +137,8 @@ pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
         GfxChoice::Skia => Some("skia"),
         GfxChoice::OpenGl => Some("skia-opengl"),
         GfxChoice::Software => Some("software"),
+        GfxChoice::FemtoVg => Some("femtovg"),
+        GfxChoice::FemtoVgWgpu => Some("femtovg-wgpu"),
     };
     let mut chain = vec![first];
     for candidate in [Some("skia-software"), Some("software")] {
@@ -245,6 +265,8 @@ pub fn label_key(choice: GfxChoice) -> &'static str {
         GfxChoice::Skia => "settings.graphics.skia",
         GfxChoice::OpenGl => "settings.graphics.opengl",
         GfxChoice::Software => "settings.graphics.software",
+        GfxChoice::FemtoVg => "settings.graphics.femtovg",
+        GfxChoice::FemtoVgWgpu => "settings.graphics.femtovg_wgpu",
     }
 }
 
@@ -269,6 +291,8 @@ pub fn choice_for_attempt(attempt: Attempt) -> GfxChoice {
         Some("skia-wgpu") => GfxChoice::Wgpu,
         Some("skia") => GfxChoice::Skia,
         Some("skia-opengl") => GfxChoice::OpenGl,
+        Some("femtovg") => GfxChoice::FemtoVg,
+        Some("femtovg-wgpu") => GfxChoice::FemtoVgWgpu,
         Some(_) => GfxChoice::Software,
     }
 }
@@ -327,7 +351,7 @@ mod tests {
             "directx",
             "skia-wgpu",
             "vello",
-            "femtovg",
+            "femtovg-gl",
             "1",
             "skia\0",
             "\u{1F4A5}",
@@ -393,7 +417,9 @@ mod tests {
                 GfxChoice::Wgpu,
                 GfxChoice::Skia,
                 GfxChoice::OpenGl,
-                GfxChoice::Software
+                GfxChoice::Software,
+                GfxChoice::FemtoVg,
+                GfxChoice::FemtoVgWgpu
             ]
         );
     }
@@ -409,7 +435,13 @@ mod tests {
         no_gpu.skia_opengl = false;
         assert_eq!(
             available_choices(&no_gpu),
-            vec![GfxChoice::Auto, GfxChoice::Skia, GfxChoice::Software]
+            vec![
+                GfxChoice::Auto,
+                GfxChoice::Skia,
+                GfxChoice::Software,
+                GfxChoice::FemtoVg,
+                GfxChoice::FemtoVgWgpu
+            ]
         );
     }
 

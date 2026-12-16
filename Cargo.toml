@@ -19,6 +19,8 @@ slint = { git = "https://github.com/slint-ui/slint", rev = "e492aa764c83c5b5c2cd
     "renderer-skia-opengl",
     "renderer-software",
     "renderer-skia-software",
+    "renderer-femtovg",
+    "renderer-femtovg-wgpu",
     "accessibility",
     "compat-1-2",
     # Registers the bundled emoji font as a fallback at run time.

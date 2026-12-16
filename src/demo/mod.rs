@@ -258,7 +258,8 @@ fn show(options: &Options) -> i32 {
         .select()
         .expect("failed to select the Skia backend");
     crate::raster::set_plain_software(
-        std::env::var("ZAPIVE_DEMO_RENDERER").is_ok_and(|name| name == "software"),
+        std::env::var("ZAPIVE_DEMO_RENDERER")
+            .is_ok_and(|name| name == "software" || name.starts_with("femtovg")),
     );
     crate::fonts::install_emoji();
     i18n::set_locale(if options.english {

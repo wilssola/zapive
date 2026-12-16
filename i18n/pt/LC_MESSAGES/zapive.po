@@ -2431,6 +2431,12 @@ msgstr "OpenGL"
 msgid "settings.graphics.software"
 msgstr "Software"
 
+msgid "settings.graphics.femtovg"
+msgstr "FemtoVG"
+
+msgid "settings.graphics.femtovg_wgpu"
+msgstr "FemtoVG WGPU"
+
 msgid "settings.ui_scale.title"
 msgstr "Tamanho da interface"
 
