@@ -1,0 +1,48 @@
+// Offered right after changing a setting that only applies on the next start.
+import { Theme } from "theme.slint";
+import { ModalLayer } from "modal.slint";
+import { DialogButton } from "dialog-button.slint";
+
+export component RestartLayer inherits ModalLayer {
+    callback restart();
+    if root.mounted: Rectangle {
+        width: min(360px, root.width - 32px);
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        opacity: root.progress;
+        background: Theme.panel.with-alpha(1);
+        border-radius: 16px;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: @tr("settings.restart.title");
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            Text {
+                text: @tr("settings.restart.body");
+                color: Theme.text-dim;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                DialogButton {
+                    label: @tr("settings.restart.later");
+                    clicked => { root.dismiss(); }
+                }
+                DialogButton {
+                    label: @tr("settings.restart.now");
+                    primary: true;
+                    clicked => { root.restart(); }
+                }
+            }
+        }
+    }
+}

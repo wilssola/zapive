@@ -97,8 +97,9 @@ impl Bridge {
             return;
         }
         self.ui.set_graphics_index(index as i32);
-        self.ui
-            .set_graphics_restart_needed(crate::gfx::restart_needed(choice, &compiled));
+        let restart = crate::gfx::restart_needed(choice, &compiled);
+        self.ui.set_graphics_restart_needed(restart);
+        self.ui.set_restart_prompt(restart);
     }
 
     pub(super) fn load_ui_scale(&mut self, percent: u16) {
@@ -120,8 +121,9 @@ impl Bridge {
             vault.setting_set("ui_scale", &percent.to_string());
         }
         self.ui.set_ui_scale_index(index);
-        self.ui
-            .set_ui_scale_restart_needed(percent != crate::ui_scale::started_with());
+        let restart = percent != crate::ui_scale::started_with();
+        self.ui.set_ui_scale_restart_needed(restart);
+        self.ui.set_restart_prompt(restart);
     }
 
     // A hex typed in settings: only a valid #RRGGBB changes anything.

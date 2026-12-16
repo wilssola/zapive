@@ -36,6 +36,7 @@ import { Theme } from "theme.slint";
 import { AccountItem, CallItem, ChatItem, ForwardRecipient, ComposerMention, DetailRow, EmojiRow, LabelItem, MemberItem, MessageItem, PdfPage, SilencedCall, PinnedItem, ReactionItem, ReactionTab, ReleaseItem, SearchHit, StarredItem, StickerCell, TranslationModelItem } from "types.slint";
 import { UpdateBanner } from "update-banner.slint";
 import { WhatsNewLayer } from "whats-new.slint";
+import { RestartLayer } from "restart-dialog.slint";
 import { AccountRow } from "rows/account.slint";
 import { HitRow } from "rows/hit.slint";
 import { MemberRow } from "rows/member.slint";
@@ -123,6 +124,8 @@ export component AppWindow inherits Window {
     in-out property <int> graphics-index: 0;
     in property <string> graphics-active;
     in-out property <bool> graphics-restart-needed: false;
+    // Asks to restart right after a setting that needs it was changed.
+    in-out property <bool> restart-prompt: false;
     callback graphics-renderer-changed(int);
     in property <[string]> ui-scale-labels;
     in-out property <int> ui-scale-index: 0;
@@ -394,8 +397,12 @@ export component AppWindow inherits Window {
             || y * 1px >= composer-dock.absolute-position.y) {
             return -1;
         }
+        // Positions expire with every scroll step: ask the visible rows
+        // for fresh ones while the drag goes on.
+        root.geom-request += 1;
         return (y * 1px - msg-list.absolute-position.y) / 1px;
     }
+    private property <int> geom-request;
     // How far the pointer is past the top (negative) or bottom (positive)
     // band where a selection drag scrolls the conversation.
     public function message-drag-edge(y: float) -> float {
@@ -2609,6 +2616,10 @@ export component AppWindow inherits Window {
                             root.row-geom(msg.id, self.vis-y / 1px, self.height / 1px);
                         }
                         changed height => {
+                            root.row-geom(msg.id, self.vis-y / 1px, self.height / 1px);
+                        }
+                        property <int> geom-tick: root.geom-request;
+                        changed geom-tick => {
                             root.row-geom(msg.id, self.vis-y / 1px, self.height / 1px);
                         }
                         // Pressing on the row's background and dragging
@@ -5897,6 +5908,14 @@ export component AppWindow inherits Window {
         lightbox-image: root.lightbox-image;
     }
     }
+    RestartLayer {
+        width: 100%;
+        height: 100%;
+        open: root.restart-prompt;
+        dismiss => { root.restart-prompt = false; }
+        restart => { root.update-restart(); }
+    }
+
     whats-new-layer := WhatsNewLayer {
         open: root.whats-new-open;
         scrim: Theme.scrim;

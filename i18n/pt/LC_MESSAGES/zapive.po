@@ -2528,3 +2528,15 @@ msgstr "Remover"
 
 msgid "settings.wallpaper.picture_failed"
 msgstr "Não foi possível usar essa imagem."
+
+msgid "settings.restart.title"
+msgstr "Reiniciar o Zapive?"
+
+msgid "settings.restart.body"
+msgstr "Esta alteração só vale depois de reiniciar."
+
+msgid "settings.restart.later"
+msgstr "Depois"
+
+msgid "settings.restart.now"
+msgstr "Reiniciar agora"
