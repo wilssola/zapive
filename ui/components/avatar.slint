@@ -39,8 +39,11 @@ export component Avatar inherits Rectangle {
         width: parent.width;
         height: parent.height;
         image-fit: cover;
+        // Gone while covered: it would show as a ring around the blurred one.
+        opacity: root.veiled ? 0 : 1;
+        animate opacity { duration: 220ms; easing: ease-out; }
     }
-    // The real picture stays underneath: the blurred one fades off it.
+    // The two pictures cross-fade.
     if root.has-image && root.privacy-blurred: Image {
         source: Raster.face(Privacy.blurred(root.src));
         width: parent.width;

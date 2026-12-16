@@ -3054,6 +3054,7 @@ export component AppWindow inherits Window {
                                         background: black;
                                         Image {
                                             source: msg.picture;
+                                            visible: !msg-row.media-hidden;
                                             width: parent.width;
                                             height: parent.height;
                                             image-fit: cover;
@@ -3158,6 +3159,7 @@ export component AppWindow inherits Window {
                                     clicked => { self.activate-picture(); }
                                     Image {
                                         source: msg.picture;
+                                        visible: !msg-row.media-hidden;
                                         width: parent.width;
                                         height: parent.height;
                                         animate opacity { duration: 120ms; easing: ease-out; }
@@ -3532,6 +3534,7 @@ export component AppWindow inherits Window {
                                         clip: true;
                                         Image {
                                             source: msg.linkThumb;
+                                            visible: !msg-row.media-hidden;
                                             width: parent.width;
                                             height: parent.height;
                                             image-fit: msg.hasLinkOg ? cover : contain;
