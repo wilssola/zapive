@@ -45,7 +45,7 @@ export component Avatar inherits Rectangle {
     }
     // The two pictures cross-fade.
     if root.has-image && root.privacy-blurred: Image {
-        source: Raster.face(Privacy.blurred(root.src));
+        source: Raster.face(Privacy.blurred-face(root.src));
         width: parent.width;
         height: parent.height;
         image-fit: cover;

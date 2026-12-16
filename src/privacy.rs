@@ -21,6 +21,8 @@ pub fn install(ui: &crate::AppWindow) {
     ui.global::<crate::Privacy>()
         .on_blurred(|picture| blurred(&picture));
     ui.global::<crate::Privacy>()
+        .on_blurred_face(|picture| blurred_face(&picture));
+    ui.global::<crate::Privacy>()
         .on_cipher(|text, clear| cipher(&text, clear).into());
     crate::raster::install(&ui.global::<crate::Raster>());
 }
@@ -32,6 +34,7 @@ pub fn install_call(window: &crate::CallWindow, photos: bool) {
     global.set_photos(photos);
     crate::raster::install(&window.global::<crate::Raster>());
     global.on_blurred(|picture| blurred(&picture));
+    global.on_blurred_face(|picture| blurred_face(&picture));
 }
 
 // What a hidden text looks like: made-up characters that always come out the
@@ -110,6 +113,31 @@ pub fn blurred(source: &Image) -> Image {
     })
 }
 
+// The same for a picture shown round. Only the square that fits inside the
+// circle is sampled: light corners, which are never seen sharp, would
+// otherwise bleed into the rim as bright patches.
+pub fn blurred_face(source: &Image) -> Image {
+    let Some(pixels) = source.to_rgba8() else {
+        return Image::default();
+    };
+    let (w, h) = (pixels.width(), pixels.height());
+    let side = (w.min(h) as f32 * std::f32::consts::FRAC_1_SQRT_2) as u32;
+    if side == 0 {
+        return blurred(source);
+    }
+    let (left, top) = ((w - side) / 2, (h - side) / 2);
+    let mut inner = SharedPixelBuffer::<Rgba8Pixel>::new(side, side);
+    for (y, row) in inner
+        .make_mut_slice()
+        .chunks_exact_mut(side as usize)
+        .enumerate()
+    {
+        let start = (top as usize + y) * w as usize + left as usize;
+        row.copy_from_slice(&pixels.as_slice()[start..start + side as usize]);
+    }
+    blurred(&Image::from_rgba8(inner))
+}
+
 pub fn fingerprint(w: u32, h: u32, bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     hasher.write_u32(w);
@@ -181,6 +209,24 @@ mod tests {
         let row = &soft.as_slice()[..OUT as usize];
         assert!(row[0].r > 200 && row[0].b < 60);
         assert!(row[OUT as usize - 1].b > 200 && row[OUT as usize - 1].r < 60);
+    }
+
+    #[test]
+    fn a_round_picture_takes_no_colour_from_its_corners() {
+        // A red disc on white, like a logo saved on a light square.
+        let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(96, 96);
+        for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
+            let (x, y) = ((i % 96) as f32 - 47.5, (i / 96) as f32 - 47.5);
+            let v = if x * x + y * y <= 48.0 * 48.0 { 0 } else { 255 };
+            *px = Rgba8Pixel {
+                r: 255,
+                g: v,
+                b: v,
+                a: 255,
+            };
+        }
+        let soft = blurred_face(&Image::from_rgba8(buffer)).to_rgba8().unwrap();
+        assert!(soft.as_slice().iter().all(|px| px.g < 20 && px.b < 20));
     }
 
     #[test]

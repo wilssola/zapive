@@ -9,6 +9,8 @@ export global Privacy {
     in-out property <bool> media;
     // The blurred stand-in of a picture, built by the host.
     pure callback blurred(image) -> image;
+    // For pictures shown round: nothing from the corners.
+    pure callback blurred-face(image) -> image;
     // The fake cipher of a text, `clear` of it already decoded (0 to 1).
     pure callback cipher(string, float) -> string;
     // Where the pointer is, so anything hidden can tell it is under it.
