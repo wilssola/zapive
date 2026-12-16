@@ -155,7 +155,8 @@ pub fn zoom_frames(id: String, path: std::path::PathBuf) {
     let key = media_key();
     rt.spawn(async move {
         let frames = crate::media::bounded_blocking(move || {
-            crate::media::temp_plain(&key, &path).map(|p| crate::video::frames(&p, 720, 15.0, 90))
+            crate::media::temp_plain(&key, &path)
+                .map(|p| crate::video::animation(&p, 720, usize::MAX))
         })
         .await
         .unwrap_or_default();

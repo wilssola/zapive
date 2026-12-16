@@ -280,6 +280,7 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         gif_url_by_id: HashMap::new(),
         zoom_frames: Vec::new(),
         zoom_idx: 0,
+        zoom_started: std::time::Instant::now(),
         zoom_timer: slint::Timer::default(),
         video: None,
         video_audio: None,

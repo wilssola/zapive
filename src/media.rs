@@ -952,8 +952,79 @@ pub fn decode_cover(data: &[u8], size: u32) -> Option<Decoded> {
     })
 }
 
-// Sticker frames: animated webp/gif capped, each fit into a square box.
-pub fn sticker_frames(data: &[u8], box_dim: u32, cap: usize) -> Vec<Decoded> {
+/// A frame of an animation and how many milliseconds it stays on screen.
+pub type Timed = (Decoded, u32);
+
+/// Frames are never needed closer together than the UI draws them.
+const TICK_MS: u32 = 66;
+const CLIP_MIN_FRAMES: usize = 24;
+const CLIP_MAX_FRAMES: usize = 90;
+/// Pixel bytes one animation in a bubble may take.
+pub const CLIP_BYTES: usize = 12 * 1024 * 1024;
+
+/// Collects an animation of any length within a memory budget. The whole
+/// duration is always kept: a long one gets fewer frames, never a shorter loop.
+pub struct ClipBuilder {
+    frames: Vec<Timed>,
+    budget: usize,
+    max: usize,
+    min_ms: u32,
+    total_hint_ms: u32,
+}
+
+impl ClipBuilder {
+    /// `total_hint_ms` spreads the frames evenly from the start when the
+    /// length is known up front; pass 0 when it is not.
+    pub fn new(budget: usize, total_hint_ms: u32) -> Self {
+        Self {
+            frames: Vec::new(),
+            budget,
+            max: CLIP_MAX_FRAMES,
+            min_ms: TICK_MS,
+            total_hint_ms,
+        }
+    }
+
+    /// `make` runs only for frames that are kept.
+    pub fn push(&mut self, ms: u32, make: impl FnOnce() -> Decoded) {
+        // Files that declare no delay are shown at 10 fps, as browsers do.
+        let ms = if ms == 0 { 100 } else { ms };
+        if let Some(last) = self.frames.last_mut()
+            && last.1 < self.min_ms
+        {
+            last.1 = last.1.saturating_add(ms);
+            return;
+        }
+        let frame = make();
+        if self.frames.is_empty() {
+            self.max =
+                (self.budget / frame.rgba.len().max(1)).clamp(CLIP_MIN_FRAMES, CLIP_MAX_FRAMES);
+            self.min_ms = TICK_MS.max(self.total_hint_ms / self.max as u32);
+        }
+        self.frames.push((frame, ms));
+        if self.frames.len() > self.max {
+            // Every other frame goes, its time passing to the one before.
+            let mut pairs = std::mem::take(&mut self.frames).into_iter();
+            while let Some((frame, mut ms)) = pairs.next() {
+                if let Some((_, extra)) = pairs.next() {
+                    ms = ms.saturating_add(extra);
+                }
+                self.frames.push((frame, ms));
+            }
+            self.min_ms = self.min_ms.saturating_mul(2);
+        }
+    }
+
+    pub fn finish(self) -> Vec<Timed> {
+        self.frames
+    }
+}
+
+/// The most source frames read from one file, whatever it claims to hold.
+pub const CLIP_SOURCE_FRAMES: usize = 1800;
+
+// Sticker frames: animated webp/gif, each fit into a square box.
+pub fn sticker_frames(data: &[u8], box_dim: u32, budget: usize) -> Vec<Timed> {
     let fit = |frame: image::RgbaImage| -> Decoded {
         let img = image::DynamicImage::ImageRgba8(frame);
         let (w, h) = (img.width(), img.height());
@@ -976,44 +1047,37 @@ pub fn sticker_frames(data: &[u8], box_dim: u32, cap: usize) -> Vec<Decoded> {
             rgba: rgba.into_raw(),
         }
     };
-    // Try the animated decoders first; a still image is the fallback.
-    let animated: Option<Vec<Decoded>> = (|| {
-        let frames: Vec<Decoded> =
-            image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(data))
-                .ok()
-                .filter(|d| d.has_animation())
-                .map(|mut d| {
-                    // The file's background colour is often opaque black;
-                    // WhatsApp ignores it, so uncovered areas stay clear.
-                    let _ = d.set_background_color(image::Rgba([0, 0, 0, 0]));
-                    d.into_frames()
-                        .take(cap)
-                        .filter_map(|f| f.ok())
-                        .map(|f| fit(f.into_buffer()))
-                        .collect()
-                })
-                .or_else(|| {
-                    image::codecs::gif::GifDecoder::new(std::io::Cursor::new(data))
-                        .ok()
-                        .map(|d| {
-                            d.into_frames()
-                                .take(cap)
-                                .filter_map(|f| f.ok())
-                                .map(|f| fit(f.into_buffer()))
-                                .collect()
-                        })
-                })?;
-        if frames.is_empty() {
-            None
-        } else {
-            Some(frames)
+    let collect = |frames: image::Frames| {
+        let mut clip = ClipBuilder::new(budget, 0);
+        for frame in frames.take(CLIP_SOURCE_FRAMES).filter_map(|f| f.ok()) {
+            let (num, den) = frame.delay().numer_denom_ms();
+            clip.push(num / den.max(1), || fit(frame.into_buffer()));
         }
+        clip.finish()
+    };
+    // Try the animated decoders first; a still image is the fallback.
+    let animated: Option<Vec<Timed>> = (|| {
+        let frames = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(data))
+            .ok()
+            .filter(|d| d.has_animation())
+            .map(|mut d| {
+                // The file's background colour is often opaque black;
+                // WhatsApp ignores it, so uncovered areas stay clear.
+                let _ = d.set_background_color(image::Rgba([0, 0, 0, 0]));
+                collect(d.into_frames())
+            })
+            .or_else(|| {
+                image::codecs::gif::GifDecoder::new(std::io::Cursor::new(data))
+                    .ok()
+                    .map(|d| collect(d.into_frames()))
+            })?;
+        (!frames.is_empty()).then_some(frames)
     })();
     if let Some(frames) = animated {
         return frames;
     }
     decode_bytes(data, box_dim)
-        .map(|d| vec![d])
+        .map(|d| vec![(d, 0)])
         .unwrap_or_default()
 }
 
@@ -1073,8 +1137,8 @@ mod tests {
 
     #[test]
     fn a_sticker_has_no_black_border_around_a_partial_frame() {
-        let frames = sticker_frames(&partial_frame_webp(), 180, 4);
-        let frame = &frames[1];
+        let frames = sticker_frames(&partial_frame_webp(), 180, CLIP_BYTES);
+        let frame = &frames[1].0;
         assert_eq!((frame.w, frame.h), (4, 4));
         assert_eq!(frame.rgba[..4], [255, 0, 0, 255]);
         assert_eq!(
@@ -1082,6 +1146,39 @@ mod tests {
             0,
             "uncovered area is opaque"
         );
+    }
+
+    fn dot() -> Decoded {
+        Decoded {
+            w: 1,
+            h: 1,
+            rgba: vec![0; 4],
+        }
+    }
+
+    // Ten seconds of 33 ms frames: the loop must still last ten seconds.
+    #[test]
+    fn a_long_animation_keeps_its_length() {
+        for hint in [0, 9_900] {
+            let mut clip = ClipBuilder::new(CLIP_BYTES, hint);
+            for _ in 0..300 {
+                clip.push(33, dot);
+            }
+            let frames = clip.finish();
+            assert_eq!(frames.iter().map(|f| f.1).sum::<u32>(), 9_900);
+            assert!((40..=90).contains(&frames.len()), "{}", frames.len());
+        }
+    }
+
+    #[test]
+    fn heavy_frames_are_fewer_and_a_missing_delay_is_a_tenth() {
+        let mut clip = ClipBuilder::new(4, 0);
+        for _ in 0..100 {
+            clip.push(0, dot);
+        }
+        let frames = clip.finish();
+        assert_eq!(frames.iter().map(|f| f.1).sum::<u32>(), 10_000);
+        assert!(frames.len() <= CLIP_MIN_FRAMES, "{}", frames.len());
     }
 
     #[test]

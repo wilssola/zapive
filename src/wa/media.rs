@@ -70,8 +70,9 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                         let frames = {
                             let (key, path) = (key.clone(), path.clone());
                             crate::media::bounded_blocking(move || {
-                                crate::media::read_cached(&key, &path)
-                                    .map(|d| crate::media::sticker_frames(&d, 180, 24))
+                                crate::media::read_cached(&key, &path).map(|d| {
+                                    crate::media::sticker_frames(&d, 180, crate::media::CLIP_BYTES)
+                                })
                             })
                             .await
                             .unwrap_or_default()
@@ -81,7 +82,7 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                     MediaWant::Gif => {
                         let frames = crate::media::bounded_blocking(move || {
                             crate::media::temp_plain(&key, &path)
-                                .map(|p| crate::video::frames(&p, 320, 15.0, 45))
+                                .map(|p| crate::video::animation(&p, 320, crate::media::CLIP_BYTES))
                                 .map(|f| (path, f))
                         })
                         .await;

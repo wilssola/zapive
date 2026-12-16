@@ -2,9 +2,39 @@
 use super::*;
 
 pub(super) struct Anim {
-    pub(super) frames: Vec<slint::Image>,
-    pub(super) idx: usize,
+    pub(super) frames: Frames,
+    pub(super) started: Instant,
+    pub(super) shown: usize,
     pub(super) looping: bool,
+}
+
+/// Pictures with how many milliseconds each stays up.
+pub(super) type Frames = Vec<(slint::Image, u32)>;
+
+pub(super) fn timed_images(frames: &[crate::media::Timed]) -> Frames {
+    frames.iter().map(|(d, ms)| (image_of(d), *ms)).collect()
+}
+
+fn frames_bytes(frames: &[(slint::Image, u32)]) -> usize {
+    frames.iter().map(|(image, _)| image_bytes(image)).sum()
+}
+
+/// The frame on screen `elapsed` ms in; `None` once a one-shot has ended.
+pub(super) fn frame_at(
+    durations: impl Iterator<Item = u32> + Clone,
+    elapsed: u64,
+    looping: bool,
+) -> Option<usize> {
+    let total: u64 = durations.clone().map(u64::from).sum();
+    if total == 0 || (!looping && elapsed >= total) {
+        return None;
+    }
+    let mut left = elapsed % total;
+    durations.enumerate().find_map(|(index, ms)| {
+        let here = left < u64::from(ms);
+        left = left.saturating_sub(u64::from(ms));
+        here.then_some(index)
+    })
 }
 
 pub(super) const DECODE_CACHE_MAX: usize = 50;
@@ -15,7 +45,7 @@ pub(super) const DECODE_CACHE_MAX: usize = 50;
 // as a ceiling on bookkeeping.
 pub(super) const DECODE_CACHE_BYTES: usize = 8 * 1024 * 1024;
 
-pub(super) const ANIM_CACHE_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const ANIM_CACHE_BYTES: usize = 24 * 1024 * 1024;
 
 pub(super) const MAX_ANIMATIONS: usize = 6;
 
@@ -655,7 +685,7 @@ impl Bridge {
         &mut self,
         id: &str,
         path: &std::path::Path,
-        frames: Vec<crate::media::Decoded>,
+        frames: Vec<crate::media::Timed>,
     ) {
         self.media_inflight.remove(id);
         self.patch_row(id, |row| row.mediaLoading = false);
@@ -663,7 +693,7 @@ impl Bridge {
             self.on_media_missing(id);
             return;
         }
-        let images: Rc<Vec<slint::Image>> = Rc::new(frames.iter().map(image_of).collect());
+        let images = Rc::new(timed_images(&frames));
         let path_str = path.to_string_lossy().into_owned();
         self.media_path.insert(id.to_string(), path_str);
         // Cached under the content hash, so the same sticker in another
@@ -690,8 +720,8 @@ impl Bridge {
 
     // Puts cached frames on a message's row (and the picker cell) and
     // starts the animation when there is more than one.
-    pub(super) fn show_sticker_frames(&mut self, id: &str, frames: &Rc<Vec<slint::Image>>) {
-        let Some(first) = frames.first().cloned() else {
+    pub(super) fn show_sticker_frames(&mut self, id: &str, frames: &Rc<Frames>) {
+        let Some(first) = frames.first().map(|(image, _)| image.clone()) else {
             return;
         };
         let size = first.size();
@@ -711,14 +741,12 @@ impl Bridge {
         }
     }
 
-    pub(super) fn remember_sticker(&mut self, key: &str, frames: Rc<Vec<slint::Image>>) {
+    pub(super) fn remember_sticker(&mut self, key: &str, frames: Rc<Frames>) {
         if let Some(old) = self.stickers.remove(key) {
-            self.sticker_bytes = self
-                .sticker_bytes
-                .saturating_sub(old.iter().map(image_bytes).sum::<usize>());
+            self.sticker_bytes = self.sticker_bytes.saturating_sub(frames_bytes(&old));
             self.sticker_order.retain(|k| k != key);
         }
-        self.sticker_bytes += frames.iter().map(image_bytes).sum::<usize>();
+        self.sticker_bytes += frames_bytes(&frames);
         self.sticker_order.push_back(key.to_string());
         self.stickers.insert(key.to_string(), frames);
         while self.sticker_order.len() > STICKER_CACHE_MAX
@@ -728,9 +756,7 @@ impl Bridge {
                 break;
             };
             if let Some(old) = self.stickers.remove(&evicted) {
-                self.sticker_bytes = self
-                    .sticker_bytes
-                    .saturating_sub(old.iter().map(image_bytes).sum::<usize>());
+                self.sticker_bytes = self.sticker_bytes.saturating_sub(frames_bytes(&old));
             }
         }
     }
@@ -764,7 +790,7 @@ impl Bridge {
         &mut self,
         id: &str,
         path: &std::path::Path,
-        frames: Vec<crate::media::Decoded>,
+        frames: Vec<crate::media::Timed>,
     ) {
         self.media_inflight.remove(id);
         self.patch_row(id, |row| row.mediaLoading = false);
@@ -772,12 +798,12 @@ impl Bridge {
             self.on_media_missing(id);
             return;
         }
-        let images: Vec<slint::Image> = frames.iter().map(image_of).collect();
-        let (pic_w, pic_h) = bubble_fit(frames[0].w as i32, frames[0].h as i32);
-        self.remember_decoded(id, images[0].clone(), pic_w, pic_h);
+        let images = timed_images(&frames);
+        let (pic_w, pic_h) = bubble_fit(frames[0].0.w as i32, frames[0].0.h as i32);
+        self.remember_decoded(id, images[0].0.clone(), pic_w, pic_h);
         let path_str = path.to_string_lossy().into_owned();
         self.media_path.insert(id.to_string(), path_str.clone());
-        let first = images[0].clone();
+        let first = images[0].0.clone();
         self.patch_row(id, |row| {
             row.picture = first;
             row.picW = pic_w;
@@ -927,20 +953,21 @@ impl Bridge {
         self.restick();
     }
 
-    pub(super) fn start_animation(&mut self, id: &str, frames: Vec<slint::Image>, looping: bool) {
+    pub(super) fn start_animation(&mut self, id: &str, frames: Frames, looping: bool) {
         self.drop_animation(id);
-        self.anim_bytes += frames.iter().map(image_bytes).sum::<usize>();
+        self.anim_bytes += frames_bytes(&frames);
         self.anim_order.push_back(id.to_string());
         self.animated.insert(
             id.to_string(),
             Anim {
                 frames,
-                idx: 0,
+                started: Instant::now(),
+                shown: 0,
                 looping,
             },
         );
-        // A 320px GIF can be 45 frames of RGBA, so the count cap needs a
-        // byte budget beside it.
+        // One animation can hold `CLIP_BYTES` of pictures, so the count cap
+        // needs a byte budget beside it.
         while self.anim_order.len() > MAX_ANIMATIONS
             || (self.anim_bytes > ANIM_CACHE_BYTES && self.anim_order.len() > 1)
         {
@@ -975,9 +1002,7 @@ impl Bridge {
         let Some(anim) = self.animated.remove(id) else {
             return false;
         };
-        self.anim_bytes = self
-            .anim_bytes
-            .saturating_sub(anim.frames.iter().map(image_bytes).sum::<usize>());
+        self.anim_bytes = self.anim_bytes.saturating_sub(frames_bytes(&anim.frames));
         true
     }
 
@@ -989,16 +1014,17 @@ impl Bridge {
         let mut finished = Vec::new();
         let mut patches: Vec<(String, slint::Image)> = Vec::new();
         for (id, anim) in self.animated.iter_mut() {
-            if anim.looping {
-                anim.idx = (anim.idx + 1) % anim.frames.len();
-            } else if anim.idx + 1 < anim.frames.len() {
-                anim.idx += 1;
-            } else {
+            let elapsed = anim.started.elapsed().as_millis() as u64;
+            let durations = anim.frames.iter().map(|(_, ms)| *ms);
+            let Some(index) = frame_at(durations, elapsed, anim.looping) else {
                 finished.push(id.clone());
-                patches.push((id.clone(), anim.frames[0].clone()));
+                patches.push((id.clone(), anim.frames[0].0.clone()));
                 continue;
+            };
+            if index != anim.shown {
+                anim.shown = index;
+                patches.push((id.clone(), anim.frames[index].0.clone()));
             }
-            patches.push((id.clone(), anim.frames[anim.idx].clone()));
         }
         for id in finished {
             self.drop_animation(&id);
@@ -1043,6 +1069,18 @@ impl Bridge {
 #[cfg(test)]
 mod lru_tests {
     use super::*;
+
+    #[test]
+    fn frames_follow_their_own_durations() {
+        let at = |elapsed, looping| frame_at([100, 300, 100].into_iter(), elapsed, looping);
+        assert_eq!(at(0, true), Some(0));
+        assert_eq!(at(399, true), Some(1));
+        assert_eq!(at(400, true), Some(2));
+        assert_eq!(at(500, true), Some(0));
+        assert_eq!(at(499, false), Some(2));
+        assert_eq!(at(500, false), None);
+        assert_eq!(frame_at([0].into_iter(), 10, true), None);
+    }
 
     #[test]
     fn faces_are_requested_only_around_the_visible_rows() {

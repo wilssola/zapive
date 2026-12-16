@@ -45,7 +45,7 @@ impl Bridge {
             if let Some(anim) = self.animated.get(id) {
                 self.zoom_frames = anim.frames.clone();
             } else if let Some((img, _, _)) = self.decoded.get(id) {
-                self.zoom_frames = vec![img.clone()];
+                self.zoom_frames = vec![(img.clone(), 0)];
             }
             self.start_zoom_loop();
             self.ui.set_video_is_clip(false);
@@ -113,7 +113,7 @@ impl Bridge {
 
     pub(super) fn start_zoom_loop(&mut self) {
         if let Some(first) = self.zoom_frames.first() {
-            self.ui.set_video_frame(first.clone());
+            self.ui.set_video_frame(first.0.clone());
         }
         if self.zoom_frames.len() < 2 {
             return;
@@ -121,6 +121,8 @@ impl Bridge {
         if self.window_idle {
             return;
         }
+        self.zoom_idx = 0;
+        self.zoom_started = Instant::now();
         self.zoom_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(66),
@@ -130,19 +132,25 @@ impl Bridge {
                         b.zoom_timer.stop();
                         return;
                     }
-                    b.zoom_idx = (b.zoom_idx + 1) % b.zoom_frames.len();
-                    b.ui.set_video_frame(b.zoom_frames[b.zoom_idx].clone());
+                    let elapsed = b.zoom_started.elapsed().as_millis() as u64;
+                    let durations = b.zoom_frames.iter().map(|(_, ms)| *ms);
+                    if let Some(index) = super::media::frame_at(durations, elapsed, true)
+                        && index != b.zoom_idx
+                    {
+                        b.zoom_idx = index;
+                        b.ui.set_video_frame(b.zoom_frames[index].0.clone());
+                    }
                 });
             },
         );
     }
 
-    pub fn on_zoom_frames(&mut self, id: &str, frames: Vec<crate::media::Decoded>) {
+    pub fn on_zoom_frames(&mut self, id: &str, frames: Vec<crate::media::Timed>) {
         if self.video_id.as_deref() != Some(id) || frames.is_empty() {
             return;
         }
-        let (w, h) = (frames[0].w as i32, frames[0].h as i32);
-        self.zoom_frames = frames.iter().map(image_of).collect();
+        let (w, h) = (frames[0].0.w as i32, frames[0].0.h as i32);
+        self.zoom_frames = super::media::timed_images(&frames);
         self.zoom_idx = 0;
         self.ui.set_video_w(w);
         self.ui.set_video_h(h);
