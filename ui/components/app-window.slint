@@ -3996,9 +3996,15 @@ export component AppWindow inherits Window {
                         // Set from a change handler: the text's size feeds
                         // `pointer-in`, so binding to it would loop.
                         changed pointer-in => { msg-row.peek = self.pointer-in; }
+                        // A one-line bubble has no free corner: the menu button
+                        // goes beside the reaction one instead of covering the
+                        // time, and hovering has to reach that far.
+                        property <bool> short-bubble: bubble.height < 56px;
+                        property <length> reach-left: msg.fromMe && self.short-bubble ? 80px : 8px;
+                        property <length> reach-right: !msg.fromMe && self.short-bubble ? 80px : 8px;
                         property <bool> pointer-near-bubble: msg-row.pointer-in
-                            && root.pointer-x >= self.absolute-position.x + bubble.x - 8px
-                            && root.pointer-x < self.absolute-position.x + bubble.x + bubble.width + 8px;
+                            && root.pointer-x >= self.absolute-position.x + bubble.x - self.reach-left
+                            && root.pointer-x < self.absolute-position.x + bubble.x + bubble.width + self.reach-right;
                         property <bool> show-actions: (msg-row.pointer-in || row-hover.has-hover || root.react-bar-id == msg.id || msg-row.controls-mode)
                             && !root.select-mode && msg.kind != "system" && !msg.deleted;
                         property <length> reaction-button-x: msg.fromMe
@@ -4028,9 +4034,12 @@ export component AppWindow inherits Window {
                             width: 28px;
                             height: 28px;
                             radius: 8px;
-                            x: bubble.x + max(0px, bubble.width - self.width - 4px);
-                            y: bubble.y + 4px;
-                            background: msg.fromMe ? Theme.bubble-out : Theme.bubble-in;
+                            x: !msg-row.short-bubble ? bubble.x + max(0px, bubble.width - self.width - 4px)
+                                : msg.fromMe ? max(0px, msg-row.reaction-button-x - self.width - 4px)
+                                : min(msg-row.width - self.width, msg-row.reaction-button-x + 36px);
+                            y: msg-row.short-bubble ? msg-row.reaction-button-y + 2px : bubble.y + 4px;
+                            background: msg-row.short-bubble ? Theme.panel
+                                : msg.fromMe ? Theme.bubble-out : Theme.bubble-in;
                             hover-background: Theme.menu-hover;
                             clicked => {
                                 root.react-bar-id = "";
