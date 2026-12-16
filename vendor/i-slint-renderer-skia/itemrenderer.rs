@@ -26,6 +26,9 @@ use skia_safe::{Matrix, TileMode};
 
 pub type SkiaBoxShadowCache = BoxShadowCache<skia_safe::Image>;
 
+/// Physical pixel size from which glyphs are drawn without hinting.
+const UNHINTED_FROM_PX: f32 = 18.0;
+
 #[derive(Clone, Copy)]
 struct RenderState {
     alpha: f32,
@@ -1209,6 +1212,12 @@ impl GlyphRenderer for SkiaItemRenderer<'_> {
         };
         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
         font.set_subpixel(true);
+        // Zapive: hinted DirectWrite glyphs are smoothed horizontally only, so
+        // curves step at the top and bottom, plainly on high-density screens.
+        // Small text keeps its hinting, which is what keeps it sharp.
+        if cfg!(windows) && font_size.get() >= UNHINTED_FROM_PX {
+            font.set_hinting(skia_safe::FontHinting::None);
+        }
         // The typeface itself is cached (keyed on blob + variation settings, not synthesis), so
         // faux styling has to be applied to this per-draw-call `Font` instead: skewing or
         // emboldening the cached typeface would leak into every other run drawn with it.
