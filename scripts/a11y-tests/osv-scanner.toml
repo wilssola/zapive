@@ -15,3 +15,9 @@ reason = "bincode 2.0.1 unmaintained advisory; build-time only via slint-build/i
 id = "RUSTSEC-2026-0441"
 ignoreUntil = 2027-02-06
 reason = "pin-utils 0.1.0 unmaintained advisory (repository archived); pulled by spin_on via slint-macros, in a test harness that is not shipped; no known vulnerability, no fixed release"
+
+# chrono is in maintenance only: Slint and whatsapp-rust still depend on it.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-02-06
+reason = "chrono unmaintained advisory; pulled by Slint and whatsapp-rust, no known vulnerability, no fixed release"

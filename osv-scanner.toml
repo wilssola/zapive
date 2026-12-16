@@ -49,3 +49,9 @@ reason = "zvariant 5.15.0 unmaintained advisory (merged into zbus 6); latest sta
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-02-06
 reason = "zvariant_derive 5.15.0 unmaintained advisory (merged into zbus 6); latest standalone release still flagged, upgrade blocked by notify-rust/accesskit_unix requiring zbus ^5"
+
+# chrono is in maintenance only: Slint and whatsapp-rust still depend on it.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-02-06
+reason = "chrono unmaintained advisory; pulled by Slint and whatsapp-rust, no known vulnerability, no fixed release"
