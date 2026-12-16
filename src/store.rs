@@ -756,6 +756,9 @@ pub struct Store {
     pub search: crate::search::SearchIndex,
     pending_removals: HashSet<(String, String)>,
     pending_merges: Vec<(String, String)>,
+    // Chats whose search rows have to be rebuilt. Reading a whole chat back
+    // takes seconds, so the bridge does it a slice at a time.
+    pub reindex: Vec<String>,
     older_cursors: HashMap<String, (i64, String)>,
     older_exhausted: HashSet<String>,
 }
@@ -1261,7 +1264,7 @@ impl Store {
                 return false;
             }
             self.search.remove_chat(&jid);
-            self.index_from_vault(vault, &jid);
+            self.reindex.push(jid.clone());
         }
         if let Some(list) = self.messages.get_mut(&jid) {
             let gone: Vec<String> = list
@@ -2185,7 +2188,11 @@ impl Store {
             .collect();
         let clears: Vec<String> = self.deleted_jids.iter().cloned().collect();
         let removals: Vec<(String, String)> = self.pending_removals.iter().cloned().collect();
+        let commit = std::time::Instant::now();
         vault.history_commit(&messages, &clears, &removals, &self.pending_merges)?;
+        let commit = commit.elapsed();
+        let indexing = std::time::Instant::now();
+        let merged = self.pending_merges.len();
         let mut live_by_jid: HashMap<String, Vec<StoredMessage>> = HashMap::new();
         for message in messages {
             if message.deleted {
@@ -2202,7 +2209,14 @@ impl Store {
         }
         for (from, into) in std::mem::take(&mut self.pending_merges) {
             self.search.remove_chat(&from);
-            self.index_from_vault(vault, &into);
+            self.reindex.push(into);
+        }
+        if (commit + indexing.elapsed()).as_millis() >= 100 {
+            log::info!(
+                "[save] commit {} ms, search {} ms, {merged} merged chats",
+                commit.as_millis(),
+                indexing.elapsed().as_millis()
+            );
         }
         self.deleted_jids.clear();
         self.pending_removals.clear();
@@ -2298,13 +2312,6 @@ impl Store {
             && let Some(chat) = self.chats.get_mut(jid)
         {
             chat.preview = preview;
-        }
-    }
-
-    pub fn index_from_vault(&mut self, vault: &Vault, jid: &str) {
-        let mut cursor = None;
-        while let Ok(Some(next)) = self.index_page(vault, jid, cursor.as_ref(), 100) {
-            cursor = Some(next);
         }
     }
 

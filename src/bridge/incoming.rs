@@ -122,6 +122,18 @@ pub(super) struct Backfill {
 }
 
 impl Bridge {
+    // Restarts the indexing loop for chats a save just queued. Before the
+    // list exists, the pass scheduled at boot takes them.
+    pub(super) fn resume_backfill(&mut self) {
+        let idle = self
+            .backfill
+            .as_ref()
+            .is_some_and(|job| job.chats.is_empty());
+        if idle && !self.store.reindex.is_empty() {
+            self.index_backfill();
+        }
+    }
+
     // Indexes cold chats that have messages on disk but no index yet;
     // a handful per tick so the UI never notices.
     // Runs on the interface thread, so it takes one small slice at a time
@@ -154,6 +166,13 @@ impl Bridge {
                 chats,
                 cursor: None,
             });
+        }
+        if let Some(job) = self.backfill.as_mut() {
+            for jid in self.store.reindex.drain(..) {
+                if !job.chats.contains(&jid) {
+                    job.chats.push_back(jid);
+                }
+            }
         }
         let mut more = false;
         if let Some(job) = self.backfill.as_mut()

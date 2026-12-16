@@ -356,6 +356,7 @@ impl Bridge {
                 }
                 b.vault = Some(vault);
             }
+            b.resume_backfill();
         });
     }
 
