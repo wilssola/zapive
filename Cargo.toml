@@ -139,6 +139,7 @@ self_update = { version = "1.3.0", default-features = false, features = ["rustls
 [target.'cfg(windows)'.dependencies]
 ct2rs = { version = "0.10", default-features = false, features = ["system", "cuda-dynamic-loading"] }
 tray-icon = { version = "0.26.1", default-features = false }
+window-vibrancy = "0.8.1"
 windows = { version = "0.58", features = [
     "Win32_Graphics",
     "Win32_Graphics_Dwm",
@@ -167,6 +168,13 @@ windows = { version = "0.58", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSResponder",
+    "NSView",
+] }
+# Liquid Glass and vibrancy behind the window.
+window-vibrancy = "0.8.1"
 
 # Elsewhere CTranslate2 is compiled from source and linked statically
 # (CPU, ruy backend): needs CMake and a C++17 toolchain.

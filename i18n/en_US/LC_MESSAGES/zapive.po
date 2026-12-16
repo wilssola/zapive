@@ -2550,3 +2550,12 @@ msgstr "Restart now"
 
 msgid "privacy.hidden"
 msgstr "Hidden"
+
+msgid "settings.appearance.material"
+msgstr "Window material"
+
+msgid "settings.appearance.material.description"
+msgstr "The system effect behind the glass style."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automatic"

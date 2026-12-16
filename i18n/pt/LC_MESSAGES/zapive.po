@@ -2552,3 +2552,12 @@ msgstr "Reiniciar agora"
 
 msgid "privacy.hidden"
 msgstr "Oculto"
+
+msgid "settings.appearance.material"
+msgstr "Material da janela"
+
+msgid "settings.appearance.material.description"
+msgstr "O efeito do sistema por trás do estilo vidro."
+
+msgid "settings.appearance.material_auto"
+msgstr "Automático"

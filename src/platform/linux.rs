@@ -203,3 +203,22 @@ pub fn unwrap_secret(stored: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     String::from_utf8(plain).map_err(|e| e.to_string())
 }
+
+// Only KWin on Wayland takes a blur request.
+pub fn backdrop_version() -> u32 {
+    let wayland = std::env::var("XDG_SESSION_TYPE")
+        .is_ok_and(|session| session.eq_ignore_ascii_case("wayland"));
+    let kde = std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktop| desktop.to_ascii_uppercase().contains("KDE"));
+    u32::from(wayland && kde)
+}
+
+pub fn apply_material(
+    window: &slint::winit_030::winit::window::Window,
+    material: crate::material::Material,
+    _dark: bool,
+) -> bool {
+    let blur = material == crate::material::Material::Blur;
+    window.set_blur(blur);
+    blur
+}

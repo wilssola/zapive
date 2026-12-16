@@ -33,6 +33,7 @@ mod jobs;
 mod link_preview;
 mod logging;
 mod markup;
+mod material;
 mod mcp;
 mod media;
 mod mime;
@@ -167,7 +168,11 @@ fn main() {
     slint::select_bundled_translation(if use_pt { "pt" } else { "en_US" })
         .expect("selected bundled locale must exist");
     ui.set_native_backdrop(false);
-    apply_native_backdrop(&ui);
+    let saved_material = app_vault
+        .setting_get("window_material")
+        .unwrap_or_else(|| material::AUTO.into());
+    offer_materials(&ui, &saved_material);
+    apply_native_backdrop(&ui, &saved_material);
     ui.set_language_mode(language.as_str().into());
     ui.set_autostart(platform::autostart_enabled());
     // Both off by default: the current behaviour (no receipts sent, a
@@ -496,69 +501,48 @@ fn main() {
     update::relaunch_if_requested();
 }
 
-// Asks the OS for a translucent backdrop behind the window. The UI only
-// goes see-through once the effect is actually applied; everywhere else it
-// keeps its opaque fallback.
-fn apply_native_backdrop(ui: &AppWindow) {
-    #[cfg(windows)]
-    {
-        use windows::Wdk::System::SystemServices::RtlGetVersion;
-        use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
-        let mut version = OSVERSIONINFOW {
-            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-            ..Default::default()
-        };
-        let supported = unsafe {
-            RtlGetVersion(&mut version).is_ok()
-                && version.dwMajorVersion >= 10
-                && version.dwBuildNumber >= 22_621
-        };
-        if !supported {
+// Asks the OS for a translucent material behind the window. The UI only goes
+// see-through once one is actually applied; everywhere else it keeps its
+// opaque fallback.
+fn apply_native_backdrop(ui: &AppWindow, saved: &str) {
+    let Some(material) = material::choose(saved, material::available()) else {
+        return;
+    };
+    let weak = ui.as_weak();
+    let _ = slint::spawn_local(async move {
+        let Some(ui) = weak.upgrade() else {
             return;
+        };
+        use slint::winit_030::WinitWindowAccessor;
+        if let Ok(window) = ui.window().winit_window().await {
+            #[cfg(target_os = "macos")]
+            platform::set_glass_appearance(&window, &ui.get_theme_mode());
+            ui.set_native_backdrop(platform::apply_material(
+                &window,
+                material,
+                ui.get_dark_theme(),
+            ));
+            #[cfg(windows)]
+            platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
         }
-        let weak = ui.as_weak();
-        let _ = slint::spawn_local(async move {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            use slint::winit_030::WinitWindowAccessor;
-            use slint::winit_030::winit::platform::windows::{BackdropType, WindowExtWindows};
-            if let Ok(window) = ui.window().winit_window().await {
-                window.set_system_backdrop(BackdropType::TransientWindow);
-                ui.set_native_backdrop(true);
-                #[cfg(windows)]
-                platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
-            }
-        });
-    }
-    #[cfg(unix)]
-    {
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            let is_kde_wayland = std::env::var("XDG_SESSION_TYPE")
-                .is_ok_and(|session| session.eq_ignore_ascii_case("wayland"))
-                && std::env::var("XDG_CURRENT_DESKTOP")
-                    .is_ok_and(|desktop| desktop.to_ascii_uppercase().contains("KDE"));
-            if !is_kde_wayland {
-                return;
-            }
-        }
-        let weak = ui.as_weak();
-        let _ = slint::spawn_local(async move {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            use slint::winit_030::WinitWindowAccessor;
-            if let Ok(window) = ui.window().winit_window().await {
-                window.set_blur(true);
-                ui.set_native_backdrop(true);
-            }
-        });
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = ui;
-    }
+    });
+}
+
+// The choices for this system, "auto" first, as the settings row lists them.
+fn offer_materials(ui: &AppWindow, saved: &str) {
+    let available = material::available();
+    let mut labels = vec![i18n::t("settings.appearance.material_auto").into()];
+    labels.extend(
+        available
+            .iter()
+            .map(|m| slint::SharedString::from(m.name())),
+    );
+    let index = available
+        .iter()
+        .position(|m| m.key() == saved)
+        .map_or(0, |i| i + 1);
+    ui.set_material_labels(slint::ModelRc::new(slint::VecModel::from(labels)));
+    ui.set_material_index(index as i32);
 }
 
 // Coming back from the tray goes through Slint: the toolkit tracks the
