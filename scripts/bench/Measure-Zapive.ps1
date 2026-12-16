@@ -8,7 +8,7 @@
   writes one JSON object per run. Refuses to start an exe that is not a
   demo build or that is run without --demo.
 
-  Metrics: WorkingSet, PrivateBytes, CPU time (TotalProcessorTime), thread
+  Metrics: WorkingSet, private working set, PrivateBytes, CPU time (TotalProcessorTime), thread
   count, handle count. GPU is not measured.
 
 .EXAMPLE
@@ -55,12 +55,19 @@ $DemoArgs = @($DemoArgs | ForEach-Object { $_ -split ',' } | Where-Object { $_ }
 $argList = @('--demo') + $DemoArgs
 if ($argList -notcontains '--demo') { throw 'refusing to run without --demo' }
 
+# What Task Manager shows in its Memory column.
+function Get-PrivateWs($id) {
+    $raw = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id"
+    [math]::Round($raw.WorkingSetPrivate / 1MB, 1)
+}
+
 function Get-Sample($p, $sw) {
     $p.Refresh()
     [pscustomobject]@{
         t       = [math]::Round($sw.Elapsed.TotalSeconds, 2)
         wsMB    = [math]::Round($p.WorkingSet64 / 1MB, 1)
         privMB  = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
+        privWsMB = Get-PrivateWs $p.Id
         cpuSec  = [math]::Round($p.TotalProcessorTime.TotalSeconds, 3)
         threads = $p.Threads.Count
         handles = $p.HandleCount
@@ -126,6 +133,7 @@ try {
         $result.wsMB_avg = [math]::Round(($samples | Measure-Object wsMB -Average).Average, 1)
         $result.wsMB_max = ($samples | Measure-Object wsMB -Maximum).Maximum
         $result.privMB_avg = [math]::Round(($samples | Measure-Object privMB -Average).Average, 1)
+        $result.privWsMB_avg = [math]::Round(($samples | Measure-Object privWsMB -Average).Average, 1)
         $result.threads = $last.threads
         $result.handles = $last.handles
         $result.minimized = [Win]::IsIconic($hwnd)

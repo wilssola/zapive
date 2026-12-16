@@ -50,8 +50,9 @@ translation.
   swaps the binary and shows what's new.
 - **Optional AI integration.** A local MCP server (off by default, behind a
   token) lets AI assistants such as Claude or Cursor work with your chats.
-- **Light on resources.** About 140–180 MB of RAM with roughly 900 chats
-  loaded (see [Performance](#performance)).
+- **Light on resources.** Pick the renderer that fits your machine, from
+  about 40 MB of memory in the demo with the default to under 100 MB on the
+  GPU with Skia (see [Performance](#performance)).
 
 ## Screenshots
 
@@ -191,42 +192,36 @@ The details, including the MCP risks, are in
 
 ## Performance
 
-Measured with the reproducible harness in [`scripts/bench`](scripts/bench)
-on the release build in demo mode (offline mock chats), Windows 11 26H2, Ryzen 7
-9800X3D, 100 % scale. Full method and raw numbers:
+Measured with the harness in [`scripts/bench`](scripts/bench) on the v0.36.0
+release build in demo mode (offline mock chats), Windows 11 26H2, Ryzen 7
+9800X3D, RTX 5070 Ti, 100 % scale. Full method and raw numbers:
 [docs/benchmarks.md](docs/benchmarks.md).
 
-| Metric | Value |
-| --- | ---: |
-| Time to first window (median of 5 cold starts) | 210 ms |
-| Working set 3 s after start | 76.6 MB |
-| Private bytes 3 s after start | 44.5 MB |
-| Idle CPU, window visible / minimized / hidden | 0 % |
-| CPU while scrolling a chat | 0.05 % of one core |
-| Liquid Glass vs opaque style | about +10 MB working set |
-| Release executable (single file, LTO, stripped) | 104.7 MiB, plus `ctranslate2.dll` on Windows |
+| Renderer (Settings → Appearance) | Memory, glass (MB) | Memory, opaque (MB) | Commit, glass (MB) | First window (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Software | **22.2** | **17.4** | 24.5 | 185 |
+| Skia software (what **Automatic** uses) | **42.4** | **32.4** | 44.8 | 189 |
+| FemtoVG (OpenGL) | 87.7 | 78.4 | 209.7 | 685 |
+| Skia WGPU (Direct3D 12) | 90.3 | 102.3 | 310.7 | 2602 |
+| Skia OpenGL | 94.2 | 76.8 | 219.9 | 765 |
+| Skia | 95.6 | 76.8 | 228.1 | 508 |
+| Vello | 122.9 | 114.8 | 455.1 | 1236 |
+| FemtoVG WGPU | 125.2 | 124.0 | 235.0 | 1322 |
 
-The latest optimisation round cut memory by about 12 %:
+Memory is the private working set, the figure Task Manager shows. A connected
+account with many chats, avatars and media uses more while in use; after 8 s
+without input the app hands idle memory back to Windows.
 
-| Metric | Before | After |
-| --- | ---: | ---: |
-| Working set at +3 s | 87.6 MB | 76.6 MB (−12.6 %) |
-| Private bytes at +3 s | 50.5 MB | 44.5 MB (−11.9 %) |
-| Idle working set, glass | 88.2 MB | 76.5 MB |
-
-Demo mode has no account, so a connected account with many chats, avatars
-and media uses more memory than these figures.
-
-Chats load lazily. Opening a chat, or resting the pointer on one for
-120 ms, loads its latest messages from the vault, and at most 8 chats stay
-"warm" in memory.
+Chats load lazily: opening one reads about a screenful of messages (30, or up
+to 100 to reach the unread ones) and older ones as you scroll up. Only the
+chat on screen and the one before it stay loaded.
 
 ## Architecture
 
 | Layer | Crates |
 | --- | --- |
 | WhatsApp protocol and calls | `whatsapp-rust` (Signal sessions, WebSocket, media, VoIP with the pure-Rust MLOW codec) |
-| UI | `slint` (winit backend, Skia software renderer, AccessKit accessibility) |
+| UI | `slint` (winit backend; software, Skia, FemtoVG and Vello renderers; AccessKit accessibility) |
 | Storage | `rusqlite` (SQLite + FTS5), `aes-gcm`, `scrypt`, `hmac`/`sha2` |
 | Audio | `opus-pure`, `ogg`, `symphonia`, `cpal` |
 | Video and camera | `mp4`, `openh264`, `nokhwa`, `image`, `webp` |
