@@ -35,7 +35,61 @@ fn decode_any(path: &Path) -> Option<(Vec<f32>, u32)> {
     if head.starts_with(b"OggS") && head.windows(8).any(|w| w == b"OpusHead") {
         return decode_opus_ogg(path);
     }
-    decode_symphonia(path)
+    decode_symphonia(path).or_else(|| decode_mp4_aac(path))
+}
+
+// WhatsApp's muxer writes an MP4 audio header (SL descriptor "predefined" 0)
+// that Symphonia's demuxer rejects, so those videos played mute. The `mp4`
+// crate that already reads their picture takes it: hand its AAC samples to
+// Symphonia's decoder.
+fn decode_mp4_aac(path: &Path) -> Option<(Vec<f32>, u32)> {
+    use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters};
+    use symphonia::core::formats::Packet;
+    let file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let mut reader = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).ok()?;
+    let (id, track) = reader
+        .tracks()
+        .iter()
+        .find(|(_, t)| matches!(t.media_type(), Ok(mp4::MediaType::AAC)))?;
+    let (id, count) = (*id, track.sample_count());
+    let freq = track.sample_freq_index().ok()?;
+    let rate = freq.freq();
+    // AudioSpecificConfig: object type, frequency index, channel layout.
+    let config = ((track.audio_profile().ok()? as u16) << 11)
+        | ((freq as u16) << 7)
+        | ((track.channel_config().ok()? as u16) << 3);
+    let mut params = CodecParameters::new();
+    params
+        .for_codec(CODEC_TYPE_AAC)
+        .with_sample_rate(rate)
+        .with_extra_data(Box::new(config.to_be_bytes()));
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&params, &Default::default())
+        .ok()?;
+    let mut mono = Vec::new();
+    for n in 1..=count {
+        let Ok(Some(sample)) = reader.read_sample(id, n) else {
+            break;
+        };
+        let packet =
+            Packet::new_from_slice(0, sample.start_time, sample.duration.into(), &sample.bytes);
+        let Ok(decoded) = decoder.decode(&packet) else {
+            continue;
+        };
+        push_mono(&mut mono, decoded);
+    }
+    (!mono.is_empty()).then_some((mono, rate))
+}
+
+fn push_mono(mono: &mut Vec<f32>, decoded: symphonia::core::audio::AudioBufferRef<'_>) {
+    let spec = *decoded.spec();
+    let mut buf = symphonia::core::audio::SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+    buf.copy_interleaved_ref(decoded);
+    let ch = spec.channels.count().max(1);
+    for frame in buf.samples().chunks(ch) {
+        mono.push(frame.iter().sum::<f32>() / ch as f32);
+    }
 }
 
 fn decode_opus_ogg(path: &Path) -> Option<(Vec<f32>, u32)> {
@@ -103,7 +157,6 @@ pub fn probe_duration(path: &Path) -> Option<u32> {
 }
 
 fn decode_symphonia(path: &Path) -> Option<(Vec<f32>, u32)> {
-    use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::CODEC_TYPE_NULL;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::probe::Hint;
@@ -127,7 +180,6 @@ fn decode_symphonia(path: &Path) -> Option<(Vec<f32>, u32)> {
         .ok()?;
     let rate = track.codec_params.sample_rate?;
     let mut mono = Vec::new();
-    let mut sbuf: Option<SampleBuffer<f32>> = None;
     while let Ok(packet) = format.next_packet() {
         if packet.track_id() != track.id {
             continue;
@@ -135,13 +187,7 @@ fn decode_symphonia(path: &Path) -> Option<(Vec<f32>, u32)> {
         let Ok(decoded) = decoder.decode(&packet) else {
             continue;
         };
-        let spec = *decoded.spec();
-        let buf = sbuf.get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
-        buf.copy_interleaved_ref(decoded);
-        let ch = spec.channels.count().max(1);
-        for frame in buf.samples().chunks(ch) {
-            mono.push(frame.iter().sum::<f32>() / ch as f32);
-        }
+        push_mono(&mut mono, decoded);
     }
     if mono.is_empty() {
         None
@@ -328,6 +374,8 @@ struct PlayShared {
     buffer: Arc<Vec<f32>>,
     cursor: AtomicUsize,
     finished: AtomicBool,
+    // Starts over at the end instead of falling silent.
+    looping: AtomicBool,
     // f32 bits; 1.0 unless the video player's volume says otherwise.
     gain: std::sync::atomic::AtomicU32,
 }
@@ -353,6 +401,7 @@ impl Player {
             buffer: buffer.samples.clone(),
             cursor: AtomicUsize::new(start),
             finished: AtomicBool::new(false),
+            looping: AtomicBool::new(false),
             gain: std::sync::atomic::AtomicU32::new(1.0f32.to_bits()),
         });
         let cb = shared.clone();
@@ -364,6 +413,9 @@ impl Player {
                     let mut cursor = cb.cursor.load(Ordering::Relaxed);
                     let gain = f32::from_bits(cb.gain.load(Ordering::Relaxed));
                     for frame in out.chunks_mut(channels) {
+                        if cursor >= cb.buffer.len() && cb.looping.load(Ordering::Relaxed) {
+                            cursor = 0;
+                        }
                         let sample = if cursor < cb.buffer.len() {
                             let s = cb.buffer[cursor] * gain;
                             frac += step;
@@ -391,6 +443,10 @@ impl Player {
             _stream: stream,
             shared,
         })
+    }
+
+    pub fn repeat(&self) {
+        self.shared.looping.store(true, Ordering::Relaxed);
     }
 
     pub fn pause(&self) {
@@ -832,5 +888,20 @@ mod level_tests {
         assert!((view[0] - 0.3).abs() < 1e-6);
         assert!((view[1] - 0.9).abs() < 1e-6);
         assert_eq!(meter().overview(3), vec![0.0; 3]);
+    }
+}
+
+#[cfg(test)]
+mod whatsapp_video_tests {
+    // A synthetic 0.3s tone with the SL descriptor WhatsApp writes.
+    #[test]
+    fn an_mp4_with_whatsapps_audio_header_still_has_sound() {
+        let path = std::env::temp_dir().join(format!("zapive-sl-{}.mp4", std::process::id()));
+        std::fs::write(&path, include_bytes!("testdata/aac-sl-zero.mp4")).unwrap();
+        let got = super::decode_with_tempo(&path, 1.0);
+        let _ = std::fs::remove_file(&path);
+        let buffer = got.expect("audio decodes");
+        assert!((0.25..0.45).contains(&buffer.duration_secs()));
+        assert!(buffer.samples.iter().any(|s| s.abs() > 0.05));
     }
 }
