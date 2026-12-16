@@ -711,6 +711,16 @@ export component AppWindow inherits Window {
         message-input.set-selection-offsets(cursor, cursor);
         message-input.focus();
     }
+    // The chat holding the keyboard focus, so it can be followed when the
+    // list reorders under it.
+    private property <string> focused-chat-jid;
+    public function focused-chat() -> string {
+        return root.focused-chat-jid;
+    }
+    public function follow-chat-focus(index: int) {
+        chat-list.request-row(index);
+    }
+
     out property <length> message-visible-height: msg-list.visible-height;
     private property <string> focused-message-id;
     public function snapshot-message-focus() -> string {
@@ -1966,7 +1976,14 @@ export component AppWindow inherits Window {
                     fixed-row-height: 56px;
                     property <int> first-face: max(0, floor(-self.content-y / 56px));
                     property <int> face-count: ceil(self.height / 56px);
-                    changed first-face => { root.chats-window(self.first-face, self.face-count); }
+                    changed first-face => {
+                        root.chats-window(self.first-face, self.face-count);
+                        // Tab reaches only the active row, which has to be on screen.
+                        if (root.focused-chat-jid == "" && self.pending-index < 0) {
+                            self.active-index = max(self.first-face,
+                                min(self.active-index, self.first-face + self.face-count - 2));
+                        }
+                    }
                     changed face-count => { root.chats-window(self.first-face, self.face-count); }
                     accessible-label: @tr("accessibility.conversations");
                     vertical-stretch: root.search-hits.length > 0 ? 1 : 3;
@@ -1980,7 +1997,15 @@ export component AppWindow inherits Window {
                         focus-pass: chat-list.focus-pass;
                         scroll-y: chat-list.content-y;
                         navigate(index) => { chat-list.request-row(index); }
-                        focused(index, id) => { chat-list.row-focused(index, id); }
+                        focused(index, id) => {
+                            root.focused-chat-jid = id;
+                            chat-list.row-focused(index, id);
+                        }
+                        changed row-has-focus => {
+                            if (!self.row-has-focus && root.focused-chat-jid == self.row-id) {
+                                root.focused-chat-jid = "";
+                            }
+                        }
                         geometry(index, top, row-height) => { chat-list.report-row(index, top, row-height); }
                         probe-pass: chat-list.probe-pass;
                         activate => { root.open-chat(chat.jid); }
@@ -1994,7 +2019,9 @@ export component AppWindow inherits Window {
                         accessible-role: list-item;
                         accessible-label: @tr("accessibility.chat_row", root.blur-names ? @tr("privacy.hidden") : chat.name,
                             chat.unread > 0 ? @tr("accessibility.unread.one" | "accessibility.unread.other" % chat.unread) : "",
-                            chat.typing ? @tr("presence.typing") : root.blur-messages ? @tr("privacy.hidden") : chat.preview, chat.time);
+                            chat.typing ? @tr("presence.typing") : root.blur-messages ? @tr("privacy.hidden") : chat.preview,
+                            chat.time + (chat.pinned ? ", " + @tr("accessibility.pinned") : "")
+                                + (chat.muted ? ", " + @tr("accessibility.muted") : ""));
                         accessible-item-selectable: true;
                         accessible-item-selected: chat.jid == root.selected-jid;
                         accessible-item-index: i;
