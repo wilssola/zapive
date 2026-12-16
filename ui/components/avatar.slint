@@ -1,6 +1,16 @@
 import { Theme } from "theme.slint";
 import { Privacy } from "privacy-veil.slint";
 
+// The plain software renderer clips to rectangles only, so there the host
+// cuts pictures round itself.
+export global Raster {
+    in property <bool> square-clip;
+    pure callback circle(image) -> image;
+    public pure function face(picture: image) -> image {
+        return root.square-clip ? root.circle(picture) : picture;
+    }
+}
+
 export component Avatar inherits Rectangle {
     in property <image> src;
     in property <bool> has-image;
@@ -25,14 +35,14 @@ export component Avatar inherits Rectangle {
     background: self.has-image ? transparent : self.avatar-colors[self.color-idx];
 
     if self.has-image: Image {
-        source: root.src;
+        source: Raster.face(root.src);
         width: parent.width;
         height: parent.height;
         image-fit: cover;
     }
     // The real picture stays underneath: the blurred one fades off it.
     if root.has-image && root.privacy-blurred: Image {
-        source: Privacy.blurred(root.src);
+        source: Raster.face(Privacy.blurred(root.src));
         width: parent.width;
         height: parent.height;
         image-fit: cover;

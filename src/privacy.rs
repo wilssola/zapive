@@ -22,6 +22,7 @@ pub fn install(ui: &crate::AppWindow) {
         .on_blurred(|picture| blurred(&picture));
     ui.global::<crate::Privacy>()
         .on_cipher(|text, clear| cipher(&text, clear).into());
+    crate::raster::install(&ui.global::<crate::Raster>());
 }
 
 // The call window has its own copy of the globals.
@@ -29,6 +30,7 @@ pub fn install_call(window: &crate::CallWindow, photos: bool) {
     use slint::ComponentHandle as _;
     let global = window.global::<crate::Privacy>();
     global.set_photos(photos);
+    crate::raster::install(&window.global::<crate::Raster>());
     global.on_blurred(|picture| blurred(&picture));
 }
 
@@ -108,7 +110,7 @@ pub fn blurred(source: &Image) -> Image {
     })
 }
 
-fn fingerprint(w: u32, h: u32, bytes: &[u8]) -> u64 {
+pub fn fingerprint(w: u32, h: u32, bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     hasher.write_u32(w);
     hasher.write_u32(h);

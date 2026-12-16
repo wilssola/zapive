@@ -192,3 +192,8 @@ lto = "fat"
 codegen-units = 1
 strip = true
 opt-level = "s"
+
+# The software renderer with colour glyphs (see its PATCH.md), so emoji show
+# in the mode that uses the least memory.
+[patch."https://github.com/slint-ui/slint"]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
