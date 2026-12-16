@@ -34,6 +34,9 @@ impl Bridge {
             return;
         };
         self.warm_chat(&group);
+        if let Some(vault) = &self.vault {
+            self.store.hydrate_at_least(vault, &group, 100);
+        }
         // The last few days of the group, newest 100 messages, as the
         // WebMessageInfo records a history payload is made of.
         let cutoff = now_secs() - 7 * 24 * 3600;

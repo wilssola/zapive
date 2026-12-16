@@ -197,9 +197,9 @@ fn decode_symphonia(path: &Path) -> Option<(Vec<f32>, u32)> {
 }
 
 // Plain linear resample; opus itself sets the quality floor at these rates.
-fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
+fn resample(samples: Vec<f32>, from: u32, to: u32) -> Vec<f32> {
     if from == to || samples.is_empty() {
-        return samples.to_vec();
+        return samples;
     }
     let ratio = to as f64 / from as f64;
     let out_len = (samples.len() as f64 * ratio) as usize;
@@ -218,12 +218,12 @@ fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 // are taken from the input at `factor` times the output pace, each shifted
 // within a small search range to line up with its natural continuation,
 // then overlap-added — speed changes, pitch does not.
-fn time_stretch(input: &[f32], factor: f64) -> Vec<f32> {
+fn time_stretch(input: Vec<f32>, factor: f64) -> Vec<f32> {
     const WIN: usize = 1024; // ~21ms at 48k
     const HOP: usize = WIN / 2;
     const SEARCH: usize = 320; // ~6.7ms each way
     if (factor - 1.0).abs() < 1e-3 || input.len() < WIN * 2 {
-        return input.to_vec();
+        return input;
     }
     let window: Vec<f32> = (0..WIN)
         .map(|i| {
@@ -284,8 +284,8 @@ fn time_stretch(input: &[f32], factor: f64) -> Vec<f32> {
 // and pausing are just cursor moves.
 pub fn decode_with_tempo(path: &Path, rate: f64) -> Option<AudioBuffer> {
     let (samples, in_rate) = decode_any(path)?;
-    let samples = resample(&samples, in_rate, OUT_RATE);
-    let samples = time_stretch(&samples, rate);
+    let samples = resample(samples, in_rate, OUT_RATE);
+    let samples = time_stretch(samples, rate);
     if samples.is_empty() {
         return None;
     }
@@ -673,7 +673,7 @@ pub fn recording_buffer(samples: &[f32], in_rate: u32) -> Option<AudioBuffer> {
         return None;
     }
     Some(AudioBuffer {
-        samples: Arc::new(resample(samples, in_rate, OUT_RATE)),
+        samples: Arc::new(resample(samples.to_vec(), in_rate, OUT_RATE)),
     })
 }
 
@@ -683,7 +683,7 @@ pub fn encode_voice_ogg(samples: &[f32], in_rate: u32, out_path: &Path) -> Optio
     if samples.is_empty() {
         return None;
     }
-    let pcm = resample(samples, in_rate, OUT_RATE);
+    let pcm = resample(samples.to_vec(), in_rate, OUT_RATE);
     let seconds = (pcm.len() as f64 / OUT_RATE as f64).round() as u32;
 
     let mut encoder =

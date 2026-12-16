@@ -254,6 +254,8 @@ impl Bridge {
         self.ui.set_mini_audio(false);
         self.ui.set_mini_audio_playing(false);
         self.audio_timer.stop();
+        // Tens of megabytes for a long note; playing it again decodes it again.
+        self.audio_buffers.clear();
     }
 
     // Shows or hides the mini bar depending on where the note lives.

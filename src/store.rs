@@ -763,6 +763,11 @@ pub struct Store {
     older_exhausted: HashSet<String>,
 }
 
+// What a chat loads when it opens: a screenful and some to spare, so
+// scrolling does not show the gap. More comes as the top gets close.
+const FIRST_PAGE: usize = 30;
+const OLDER_PAGE: usize = 50;
+
 impl Store {
     // Resolves a jid through the LID->PN alias table.
     pub fn canon<'a>(&'a self, jid: &'a str) -> &'a str {
@@ -1461,7 +1466,10 @@ impl Store {
             eprintln!("[store] hydrate {jid} failed: {e}");
             return;
         }
-        let disk = match vault.history_page(&jid, None, 100) {
+        // Enough to reach the oldest unread one, within reason.
+        let unread = self.chats.get(&jid).map_or(0, |meta| meta.unread) as usize;
+        let first_page = (unread + 10).clamp(FIRST_PAGE, 100);
+        let disk = match vault.history_page(&jid, None, first_page) {
             Ok(disk) => disk,
             Err(e) => {
                 eprintln!("[store] hydrate {jid} failed: {e}");
@@ -1472,7 +1480,7 @@ impl Store {
             self.older_cursors
                 .insert(jid.clone(), (first.timestamp, first.id.clone()));
         }
-        if disk.len() < 100 {
+        if disk.len() < first_page {
             self.older_exhausted.insert(jid.clone());
         }
         self.messages.remove(&jid);
@@ -1557,7 +1565,7 @@ impl Store {
             .older_cursors
             .get(&jid)
             .map(|(ts, id)| (*ts, id.as_str()));
-        let page = match vault.history_page(&jid, cursor, 100) {
+        let page = match vault.history_page(&jid, cursor, OLDER_PAGE) {
             Ok(page) => page,
             Err(e) => {
                 eprintln!("[store] load_older {jid} failed: {e}");
@@ -1568,12 +1576,18 @@ impl Store {
             self.older_cursors
                 .insert(jid.clone(), (first.timestamp, first.id.clone()));
         }
-        if page.len() < 100 {
+        if page.len() < OLDER_PAGE {
             self.older_exhausted.insert(jid.clone());
         }
         let found = !page.is_empty();
         self.merge_page(&jid, page);
         found
+    }
+
+    // For the few readers that need more than a screenful.
+    pub fn hydrate_at_least(&mut self, vault: &Vault, jid: &str, count: usize) {
+        self.hydrate(vault, jid);
+        while self.messages_for(jid).len() < count && self.load_older(vault, jid) {}
     }
 
     pub fn hydrate_id(&mut self, vault: &Vault, jid: &str, id: &str) -> bool {
@@ -3185,7 +3199,9 @@ mod tests {
             vault.open().unwrap();
             let mut store = Store::default();
             store.hydrate(&vault, "chat");
-            assert_eq!(store.messages_for("chat").len(), 100);
+            assert_eq!(store.messages_for("chat").len(), FIRST_PAGE);
+            store.hydrate_at_least(&vault, "chat", 100);
+            assert!(store.messages_for("chat").len() >= 100);
             assert!(store.hydrate_id(&vault, "chat", "00001"));
             assert!(store.mark_deleted("chat", "00001"));
             assert!(store.remove_messages("chat", &["00002".into()]));
@@ -3397,7 +3413,7 @@ mod tests {
         assert!(vault.get("store:msgs:broken").is_some());
         let mut store = Store::default();
         store.hydrate(&vault, "chat");
-        assert_eq!(store.messages_for("chat").len(), 100);
+        assert_eq!(store.messages_for("chat").len(), FIRST_PAGE);
         assert!(vault.get("store:msgs:chat").is_none());
         assert_eq!(vault.history_page("chat", None, 1000).unwrap().len(), 610);
         vault
