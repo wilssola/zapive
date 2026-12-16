@@ -127,6 +127,26 @@ pub(super) async fn executor(
                     ui_apply(move |b| b.on_lids(&pairs));
                 });
             }
+            Cmd::ResyncContacts => {
+                let client = session.client.clone();
+                tokio::spawn(async move {
+                    use whatsapp_rust::{AppStateResyncMode, WAPatchName};
+                    let done = client
+                        .resync_app_state(
+                            [WAPatchName::CriticalUnblockLow],
+                            AppStateResyncMode::Snapshot,
+                        )
+                        .await;
+                    match done {
+                        Ok(report) if report.all_synced() => {
+                            ui_apply(|b| b.on_contacts_resynced());
+                        }
+                        // Asked again on the next connection.
+                        Ok(_) => eprintln!("[wa] contact resync left collections unsynced"),
+                        Err(e) => eprintln!("[wa] contact resync failed: {e}"),
+                    }
+                });
+            }
             Cmd::PairWithCode(digits) => {
                 let client = session.client.clone();
                 tokio::spawn(async move {

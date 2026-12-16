@@ -40,6 +40,13 @@ pub fn decode_preview(id: String, bytes: Vec<u8>) {
     });
 }
 
+pub fn clear_link_cache() {
+    // Skipped while a download holds it; the next trim gets it.
+    if let Ok(mut cache) = LINK_CACHE.try_lock() {
+        cache.clear();
+    }
+}
+
 pub fn link_preview(jid: String, id: String, text: String, url: String) {
     // Read now, as the executor did on receipt; see wa::SESSION_EPOCH.
     let epoch = SESSION_EPOCH.load(Ordering::SeqCst);

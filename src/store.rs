@@ -855,7 +855,8 @@ impl Store {
             self.dirty_jids.remove(from);
         }
         if let Some(name) = self.contacts.get(from).cloned()
-            && !self.contacts.contains_key(into)
+            && (!self.contacts.contains_key(into)
+                || (self.saved_contacts.contains(from) && !self.saved_contacts.contains(into)))
         {
             self.contacts.insert(into.to_string(), name);
         }
@@ -902,13 +903,17 @@ impl Store {
 
     // Phone-number lids still waiting to be matched to a number.
     pub fn unmatched_lids(&self) -> Vec<String> {
+        // Saved contacts too: one saved under its lid is invisible to a
+        // conversation filed under the number.
         let mut lids: Vec<String> = self
             .chats
             .keys()
+            .chain(self.saved_contacts.iter())
             .filter(|jid| jid.ends_with("@lid") && self.canon(jid) == jid.as_str())
             .cloned()
             .collect();
         lids.sort();
+        lids.dedup();
         lids
     }
 
@@ -2995,6 +3000,19 @@ mod tests {
             store.chat_name("5511900000001@s.whatsapp.net"),
             "+5511900000001"
         );
+    }
+
+    #[test]
+    fn a_contact_saved_under_its_lid_names_the_number_once_matched() {
+        let (pn, lid) = ("5511900000000@s.whatsapp.net", "222@lid");
+        let mut store = Store::default();
+        store.push_names.insert(pn.into(), "Perfil".into());
+        store.upsert_chat(pn, None, 0, None, None, None);
+        store.contacts.insert(pn.into(), "Antigo".into());
+        store.save_contact(lid, "Salvo", None, None);
+        assert_eq!(store.unmatched_lids(), vec![lid.to_string()]);
+        store.learn_alias(lid, pn);
+        assert_eq!(store.chat_name(pn), "Salvo");
     }
 
     #[test]

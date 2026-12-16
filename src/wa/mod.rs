@@ -428,6 +428,8 @@ pub enum Cmd {
     // pending upgrade request from the peer.
     SetCallVideo(bool),
     FetchChannel(String),
+    // Ask the phone's address book again, from scratch.
+    ResyncContacts,
     FetchChatInfo {
         jid: String,
         group: bool,

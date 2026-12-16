@@ -1,6 +1,8 @@
 // Boot, unlock, login events, logout and the session lifecycle.
 use super::*;
 
+const CONTACTS_RESYNCED: &str = "contacts_resynced_v1";
+
 impl Bridge {
     // ---- boot ----
 
@@ -131,6 +133,13 @@ impl Bridge {
     // With nobody at the window, hand the pages back. Windows faults the few
     // still needed in again from its standby list; committed memory does not
     // change. Anything being played or a call keeps its pages.
+    pub fn on_contacts_resynced(&mut self) {
+        if let Some(vault) = &self.vault {
+            vault.setting_set(CONTACTS_RESYNCED, "1");
+        }
+        self.schedule_refresh_chats();
+    }
+
     pub fn release_idle_memory(&mut self) {
         let playing = self.audio.as_ref().is_some_and(|a| !a.paused);
         if playing || self.call.is_some() || self.ui.get_video_open() {
@@ -148,13 +157,18 @@ impl Bridge {
             self.mute_sticker();
             self.anim_timer.stop();
             self.zoom_timer.stop();
+            // Going to the background gives the memory back at once.
+            self.drop_image_caches();
             let since = Instant::now();
             self.idle_since = Some(since);
-            self.once(30_000, move |b| {
-                if b.window_idle && b.idle_since == Some(since) {
-                    crate::platform::trim_working_set();
-                }
-            });
+            // Twice: right after the window goes, and once late work is done.
+            for delay in [1_000, 30_000] {
+                self.once(delay, move |b| {
+                    if b.window_idle && b.idle_since == Some(since) {
+                        b.release_idle_memory();
+                    }
+                });
+            }
         } else {
             self.idle_since = None;
             if !self.animated.is_empty() {
@@ -164,6 +178,17 @@ impl Bridge {
                 self.start_zoom_loop();
             }
         }
+    }
+
+    // Decoded pictures are all on disk and are decoded again when shown.
+    fn drop_image_caches(&mut self) {
+        self.decoded.clear();
+        self.decoded_order.clear();
+        self.decoded_bytes = 0;
+        self.stickers.clear();
+        self.sticker_order.clear();
+        self.sticker_bytes = 0;
+        crate::jobs::clear_link_cache();
     }
 
     // Drops the startup splash. Safe to call any number of times.
@@ -255,6 +280,14 @@ impl Bridge {
         self.store.set_self(&[pn, lid]);
         // Asked again after each connection; the list itself does the asking.
         self.requested_lids.clear();
+        // Once: names saved on the phone that this install never received.
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(|v| v.setting_get(CONTACTS_RESYNCED).is_none())
+        {
+            self.wa.send(Cmd::ResyncContacts);
+        }
         // A LID-primary session may carry no phone jid at all; our own
         // rows (voice notes, search hits) still need an identity.
         self.self_jid = me;

@@ -20,10 +20,17 @@ pub struct Preview {
     pub og: bool,
 }
 
+// Pixels kept for links already fetched; the rest is fetched again.
+const CACHE_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Default)]
 pub struct Cache(VecDeque<(String, Instant, Option<Preview>)>, u64);
 
 impl Cache {
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     pub fn get(&mut self, url: &str, epoch: u64) -> Option<Preview> {
         if self.1 != epoch {
             self.0.clear();
@@ -44,7 +51,7 @@ impl Cache {
                 .filter_map(|(_, _, p)| p.as_ref()?.image.as_ref())
                 .map(|i| i.rgba.len())
                 .sum::<usize>()
-                > 16 * 1024 * 1024
+                > CACHE_BYTES
         {
             self.0.pop_front();
         }

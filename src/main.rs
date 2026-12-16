@@ -287,6 +287,9 @@ fn main() {
                 && let Some(ui) = handle.upgrade()
             {
                 ui.set_window_active(*focused);
+                if *focused {
+                    bridge::ui_apply(|b| b.set_window_idle(false));
+                }
                 #[cfg(windows)]
                 platform::set_title_bar_theme(ui.get_dark_theme(), ui.get_glass());
             }
@@ -388,8 +391,11 @@ fn main() {
     let tray_poll = slint::Timer::default();
     #[cfg(windows)]
     if let Some((_tray, open_id, exit_id)) = &tray {
-        ui.window()
-            .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        ui.window().on_close_requested(|| {
+            // Closing to the tray sends no resize: say so here.
+            bridge::ui_apply(|b| b.set_window_idle(true));
+            slint::CloseRequestResponse::HideWindow
+        });
         let handle = ui.as_weak();
         let (open_id, exit_id) = (open_id.clone(), exit_id.clone());
         tray_poll.start(
