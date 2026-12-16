@@ -2,6 +2,27 @@
 use super::*;
 use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
 
+// Channel metadata carries a server path ("/v/..."), not a whole address.
+pub(super) fn picture_link(path: &str) -> String {
+    if path.starts_with('/') {
+        format!("https://pps.whatsapp.net{path}")
+    } else {
+        path.to_string()
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    #[test]
+    fn a_channel_picture_path_becomes_a_link() {
+        assert_eq!(
+            super::picture_link("/v/t61/pic.jpg?x=1"),
+            "https://pps.whatsapp.net/v/t61/pic.jpg?x=1"
+        );
+        assert_eq!(super::picture_link("https://a.b/c"), "https://a.b/c");
+    }
+}
+
 // Where a jid's full-size picture can be fetched from. Channels answer
 // through their metadata, groups through the group picture query when
 // the contact query has nothing, people through the contact query.
@@ -12,7 +33,11 @@ pub(super) async fn picture_url(
 ) -> Result<Option<String>, ()> {
     if jid.to_string().ends_with("@newsletter") {
         return match client.newsletter().get_metadata(jid).await {
-            Ok(meta) => Ok(meta.picture_url.clone().or(meta.preview_url.clone())),
+            Ok(meta) => Ok(meta
+                .picture_url
+                .as_deref()
+                .or(meta.preview_url.as_deref())
+                .map(picture_link)),
             Err(_) => Err(()),
         };
     }

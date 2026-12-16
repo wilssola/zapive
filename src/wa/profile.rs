@@ -12,7 +12,11 @@ pub(super) async fn run(ctx: &Ctx, cmd: Cmd) {
                 match client.newsletter().get_metadata(&target).await {
                     Ok(meta) => {
                         let name = meta.name.clone();
-                        let url = meta.picture_url.clone().or(meta.preview_url.clone());
+                        let url = meta
+                            .picture_url
+                            .as_deref()
+                            .or(meta.preview_url.as_deref())
+                            .map(picture_link);
                         let avatar = match url {
                             Some(url) => tokio::task::spawn_blocking(move || {
                                 let mut res = ureq::get(&url).call().ok()?;
