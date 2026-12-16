@@ -12,6 +12,12 @@ msgstr "Answered {0}"
 msgid "card.reply_unavailable"
 msgstr "No supported reply options. Open this message on your phone."
 
+msgid "accessibility.pinned"
+msgstr "Pinned"
+
+msgid "accessibility.muted"
+msgstr "Muted"
+
 msgid "accessibility.conversations"
 msgstr "Conversations"
 

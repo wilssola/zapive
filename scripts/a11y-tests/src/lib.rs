@@ -127,6 +127,12 @@ mod tests {
         key(&ui, Key::DownArrow);
         settle();
         assert_eq!(ui.get_focused_row(), 1);
+        key(&ui, Key::PageDown);
+        settle();
+        assert_eq!(ui.get_focused_row(), 9);
+        key(&ui, Key::PageUp);
+        settle();
+        assert_eq!(ui.get_focused_row(), 1);
         key(&ui, Key::End);
         settle();
         assert_eq!(ui.get_focused_row(), 59);

@@ -197,7 +197,15 @@ impl Bridge {
                 self.wa.send(Cmd::SubscribePresence(jid.to_string()));
             }
         }
+        let focused = self.ui.invoke_focused_chat();
         let model = &self.chats_model;
+        let was_at = (!focused.is_empty())
+            .then(|| {
+                (0..model.row_count())
+                    .find(|&i| model.row_data(i).is_some_and(|r| r.jid == focused))
+            })
+            .flatten();
+        let now_at = was_at.and_then(|_| rows.iter().position(|row| row.jid == focused));
         let common = model.row_count().min(rows.len());
         for (i, next) in rows.iter().take(common).enumerate() {
             let cur = model.row_data(i);
@@ -230,6 +238,11 @@ impl Bridge {
             while model.row_count() > rows.len() {
                 model.remove(model.row_count() - 1);
             }
+        }
+        // Rows are rewritten in place: without this the focus would stay on
+        // the position and land on whichever chat moved into it.
+        if let Some(index) = now_at.filter(|&index| Some(index) != was_at) {
+            self.ui.invoke_follow_chat_focus(index as i32);
         }
         self.refresh_search_hits();
         self.ensure_avatars();
