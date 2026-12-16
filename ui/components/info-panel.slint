@@ -1,5 +1,5 @@
 import { Avatar } from "avatar.slint";
-import { KeyFocus, FocusRing } from "a11y.slint";
+import { KeyFocus, FocusRing, RovingItem } from "a11y.slint";
 import { IconButton } from "icon-button.slint";
 import { InfoAction } from "info-action.slint";
 import { ModalLayer } from "modal.slint";
@@ -90,7 +90,26 @@ export component InfoLayer inherits ModalLayer {
                     }
                 }
             }
-            Flickable {
+            info-scroll := Flickable {
+                property <int> current-row;
+                property <bool> pending;
+                property <int> pass;
+                function go(to: int, count: int) {
+                    if (to >= 0 && to < count) {
+                        self.current-row = to;
+                        self.pending = true;
+                        self.pass += 1;
+                    }
+                }
+                function arrived(row: int, top: length) {
+                    self.current-row = row;
+                    self.pending = false;
+                    if (top < 0px) {
+                        self.content-y = min(0px, self.content-y - top);
+                    } else if (top + 50px > self.height) {
+                        self.content-y -= top + 50px - self.height;
+                    }
+                }
                 content-height: info-col.preferred-height;
                 content-width: self.width;
                 Rectangle {
@@ -309,16 +328,46 @@ export component InfoLayer inherits ModalLayer {
                                 font-size: 12px;
                                 wrap: word-wrap;
                             }
-                            for group in root.info-common-groups: MemberRow {
+                            for group[r] in root.info-common-groups: MemberRow {
+                                roving: true;
                                 item: group;
                                 compact: true;
                                 clicked => { root.close-info(); root.open-chat(group.jid); }
+                            RovingItem {
+                                width: parent.width;
+                                height: parent.height;
+                                cell-row: r;
+                                cell-column: 0;
+                                current-row: info-scroll.current-row;
+                                current-column: 0;
+                                pending: info-scroll.pending;
+                                pass: info-scroll.pass;
+                                label: group.name;
+                                go(to-row, to-column) => { if (to-column == 0) { info-scroll.go(to-row, root.info-common-groups.length); } }
+                                arrived => { info-scroll.arrived(r, self.absolute-position.y - info-scroll.absolute-position.y); }
+                                activate => { root.close-info(); root.open-chat(group.jid); }
+                            }
                             }
                         }
-                        for m in root.info-member-rows: MemberRow {
+                        for m[r] in root.info-member-rows: MemberRow {
+                                roving: true;
                             item: m;
                             compact: true;
                             clicked => { root.open-member(m.jid); }
+                            RovingItem {
+                                width: parent.width;
+                                height: parent.height;
+                                cell-row: r;
+                                cell-column: 0;
+                                current-row: info-scroll.current-row;
+                                current-column: 0;
+                                pending: info-scroll.pending;
+                                pass: info-scroll.pass;
+                                label: m.name;
+                                go(to-row, to-column) => { if (to-column == 0) { info-scroll.go(to-row, root.info-member-rows.length); } }
+                                arrived => { info-scroll.arrived(r, self.absolute-position.y - info-scroll.absolute-position.y); }
+                                activate => { root.open-member(m.jid); }
+                            }
                         }
                     }
                 }

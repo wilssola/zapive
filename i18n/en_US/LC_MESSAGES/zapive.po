@@ -2565,3 +2565,15 @@ msgstr "The system effect behind the glass style."
 
 msgid "settings.appearance.material_auto"
 msgstr "Automatic"
+
+msgid "accessibility.gif_cell"
+msgstr "GIF, row {}, item {}"
+
+msgid "accessibility.sticker_cell"
+msgstr "Sticker, row {}, item {}"
+
+msgid "accessibility.selected_item"
+msgstr "Selected: {}"
+
+msgid "chat.picker.emoji"
+msgstr "Emoji"

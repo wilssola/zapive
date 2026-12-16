@@ -5,18 +5,22 @@ import { KeyFocus, FocusRing } from "../a11y.slint";
 
 // One row of a people list (mention popup, member picker, group info).
 export component MemberRow inherits TouchArea {
+    // Set by a list that gives the row its keyboard focus and label.
+    in property <bool> roving;
     in property <MemberItem> item;
     in property <bool> pickable: false;
     in property <bool> compact: false;
     mouse-cursor: pointer;
-    accessible-role: button;
-    accessible-label: root.item.number != "" ? root.item.name + ", " + root.item.number : root.item.name;
-    accessible-checkable: root.pickable;
-    accessible-checked: root.item.checked;
-    accessible-action-default => { root.clicked(); }
-    forward-focus: key-focus;
+    // A constant role is all Slint takes, so the button is its own element.
+    if !root.roving: Rectangle {
+        accessible-role: button;
+        accessible-label: root.item.number != "" ? root.item.name + ", " + root.item.number : root.item.name;
+        accessible-checkable: root.pickable;
+        accessible-checked: root.item.checked;
+        accessible-action-default => { root.clicked(); }
+    }
     key-focus := KeyFocus {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.roving;
         activate => { root.clicked(); }
     }
     height: root.compact ? 50px : 52px;
@@ -45,6 +49,7 @@ export component MemberRow inherits TouchArea {
                 spacing: 2px;
                 horizontal-stretch: 1;
                 Text {
+                    accessible-role: none;
                     text: root.item.name;
                     color: Theme.text;
                     font-size: root.compact ? 13px : 14px;

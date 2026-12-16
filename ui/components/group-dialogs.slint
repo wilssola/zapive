@@ -1,5 +1,5 @@
 import { LineEdit, ListView, VerticalBox } from "std-widgets.slint";
-import { KeyFocus, FocusRing } from "a11y.slint";
+import { KeyFocus, FocusRing, RovingList, RovingItem } from "a11y.slint";
 import { Avatar } from "avatar.slint";
 import { DialogButton } from "dialog-button.slint";
 import { IconButton } from "icon-button.slint";
@@ -215,11 +215,27 @@ export component MemberPickLayer inherits ModalLayer {
                 placeholder-text: @tr("group.add_member.search_placeholder");
                 edited => { root.member-search(self.text); }
             }
-            ListView {
-                for m in root.member-rows: MemberRow {
+            member-list := RovingList {
+                rows: root.member-rows.length;
+                for m[r] in root.member-rows: MemberRow {
+                    roving: true;
                     item: m;
                     pickable: true;
                     clicked => { root.member-toggle(m.jid); }
+                    RovingItem {
+                        width: parent.width;
+                        height: parent.height;
+                        cell-row: r;
+                        cell-column: 0;
+                        current-row: member-list.current-row;
+                        current-column: member-list.current-column;
+                        pending: member-list.pending;
+                        pass: member-list.pass;
+                        label: m.checked ? @tr("accessibility.selected_item", m.name) : m.name;
+                        go(to-row, to-column) => { if (to-column == 0) { member-list.go(to-row, 0); } }
+                        arrived => { member-list.arrived(r, 0, self.absolute-position.y - member-list.absolute-position.y, 52px); }
+                        activate => { root.member-toggle(m.jid); }
+                    }
                 }
             }
             HorizontalLayout {
@@ -449,12 +465,11 @@ export component ForwardLayer inherits ModalLayer {
             }
             Rectangle {
                 vertical-stretch: 1;
-                ListView {
+                forward-list := RovingList {
                     width: parent.width;
                     height: parent.height;
-                    accessible-role: list;
+                    rows: root.forward-rows.length;
                     accessible-label: @tr("message.forward.title");
-                    accessible-item-count: root.forward-rows.length;
                     for recipient[i] in root.forward-rows: Rectangle {
                         height: 68px;
                         border-radius: 12px;
@@ -496,6 +511,7 @@ export component ForwardLayer inherits ModalLayer {
                                 }
                             }
                             PrivateText {
+                                                             accessible-role: none;
                                 value: recipient.chat.name;
                                 hidden: Privacy.names && !fwd-touch.has-hover;
                                 ink: Theme.text;
@@ -518,26 +534,22 @@ export component ForwardLayer inherits ModalLayer {
                         }
                         fwd-touch := TouchArea {
                             mouse-cursor: pointer;
-                            accessible-role: list-item;
-                            accessible-label: Privacy.names ? @tr("privacy.hidden") : recipient.chat.name;
-                            accessible-item-index: i;
-                            accessible-item-count: root.forward-rows.length;
-                            accessible-item-selectable: true;
-                            accessible-item-selected: recipient.selected;
-                            accessible-checkable: true;
-                            accessible-checked: recipient.selected;
-                            accessible-action-default => { root.forward-to(recipient.chat.jid); }
-                            forward-focus: fwd-key;
+                            accessible-role: none;
                             clicked => { root.forward-to(recipient.chat.jid); }
-                            fwd-key := KeyFocus {
-                                activate => { root.forward-to(recipient.chat.jid); }
-                            }
-                            FocusRing {
-                                shown: fwd-key.has-focus;
-                                width: parent.width;
-                                height: parent.height;
-                                border-radius: 12px;
-                            }
+                        }
+                        RovingItem {
+                            width: parent.width;
+                            height: parent.height;
+                            cell-row: i;
+                            cell-column: 0;
+                            current-row: forward-list.current-row;
+                            current-column: forward-list.current-column;
+                            pending: forward-list.pending;
+                            pass: forward-list.pass;
+                            label: (recipient.selected ? @tr("accessibility.selected_item", Privacy.names ? @tr("privacy.hidden") : recipient.chat.name) : Privacy.names ? @tr("privacy.hidden") : recipient.chat.name);
+                            go(to-row, to-column) => { if (to-column == 0) { forward-list.go(to-row, 0); } }
+                            arrived => { forward-list.arrived(i, 0, self.absolute-position.y - forward-list.absolute-position.y, 68px); }
+                            activate => { root.forward-to(recipient.chat.jid); }
                         }
                     }
                 }

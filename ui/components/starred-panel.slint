@@ -152,6 +152,7 @@ export component StarredLayer inherits ModalLayer {
                             HorizontalLayout {
                                 spacing: 8px;
                                 PrivateText {
+                                                                     accessible-role: none;
                                     value: item.chat-name;
                                     hidden: Privacy.names && !row-touch.has-hover;
                                     ink: Theme.text;
@@ -161,12 +162,14 @@ export component StarredLayer inherits ModalLayer {
                                     horizontal-stretch: 1;
                                 }
                                 Text {
+                                                                     accessible-role: none;
                                     text: item.time;
                                     color: Theme.text-dim;
                                     font-size: 11.5px;
                                 }
                             }
                             PrivateText {
+                                                             accessible-role: none;
                                 value: item.sender;
                                 hidden: Privacy.names && !row-touch.has-hover;
                                 ink: Theme.accent-text;
@@ -183,6 +186,7 @@ export component StarredLayer inherits ModalLayer {
                                     y: 3px;
                                 }
                                 PrivateText {
+                                                                     accessible-role: none;
                                     value: item.text;
                                     hidden: Privacy.messages && !row-touch.has-hover;
                                     ink: Theme.text-dim;

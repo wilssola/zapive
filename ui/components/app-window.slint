@@ -2090,6 +2090,7 @@ export component AppWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     PrivateText {
+                                                                             accessible-role: none;
                                         value: chat.name;
                                         hidden: root.blur-names && !touch.has-hover && !(root.demo-hover && root.demo-hover-x < 440px);
                                         ink: Theme.text;
@@ -2107,6 +2108,7 @@ export component AppWindow inherits Window {
                                         accessible-role: none;
                                     }
                                     Text {
+                                                                             accessible-role: none;
                                         text: chat.time;
                                         color: chat.unread > 0 ? Theme.accent : Theme.text-dim;
                                         font-size: 11px;
@@ -2122,6 +2124,7 @@ export component AppWindow inherits Window {
                                         y: (parent.height - self.height) / 2;
                                     }
                                     PrivateText {
+                                                                             accessible-role: none;
                                         value: chat.preview;
                                         hidden: root.blur-messages && !touch.has-hover && !(root.demo-hover && root.demo-hover-x < 440px);
                                         ink: chat.draft ? Theme.warning : chat.typing ? Theme.accent : Theme.text-dim;
@@ -2137,6 +2140,7 @@ export component AppWindow inherits Window {
                                                 border-width: 1px;
                                                 border-radius: 6px;
                                                 preview-tooltip := Text {
+                                                                                                      accessible-role: none;
                                                     x: 12px;
                                                     y: 8px;
                                                     width: parent.width - 24px;
@@ -2178,6 +2182,7 @@ export component AppWindow inherits Window {
                                         border-radius: 10px;
                                         background: Theme.accent;
                                         badge-text := Text {
+                                                                                      accessible-role: none;
                                             text: chat.unread;
                                             color: #ffffff;
                                             font-size: 11px;
@@ -2268,6 +2273,7 @@ export component AppWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 6px;
                                         PrivateText {
+                                                                                     accessible-role: none;
                                             value: hit.name;
                                             hidden: Privacy.names && !hit-touch.has-hover;
                                             ink: Theme.text;
@@ -2276,6 +2282,7 @@ export component AppWindow inherits Window {
                                             horizontal-stretch: 1;
                                         }
                                         Text {
+                                                                                     accessible-role: none;
                                             text: hit.time;
                                             color: Theme.text-dim;
                                             font-size: 11px;
@@ -2283,6 +2290,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     PrivateText {
+                                                                             accessible-role: none;
                                         value: hit.sender != "" ? hit.sender + ": " + hit.snippet : hit.snippet;
                                         hidden: (Privacy.messages || (Privacy.names && hit.sender != "")) && !hit-touch.has-hover;
                                         ink: Theme.text-dim;

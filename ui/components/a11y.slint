@@ -286,3 +286,95 @@ export component FocusRing inherits Rectangle {
     border-color: Theme.accent;
     background: transparent;
 }
+
+// A list or grid walked with the arrow keys: one Tab stop, the arrows move
+// inside it. Rows without cells (the headings between emoji) are skipped.
+export component RovingList inherits StandardListView {
+    in property <int> rows;
+    in-out property <int> current-row;
+    in-out property <int> current-column;
+    in-out property <bool> pending;
+    out property <int> pass;
+    accessible-role: list;
+    accessible-item-count: root.rows;
+
+    public function go(row: int, column: int) {
+        if (row < 0 || row >= root.rows) { return; }
+        root.current-row = row;
+        root.current-column = column;
+        root.pending = true;
+        root.pass += 1;
+    }
+
+    // Keeps a row of room on both sides, so the neighbour of the focused
+    // cell already exists when an arrow asks for it.
+    public function arrived(row: int, column: int, top: length, height: length) {
+        root.current-row = row;
+        root.current-column = column;
+        root.pending = false;
+        let room = min(height, max(0px, (root.visible-height - height) / 2));
+        if (top < room) {
+            root.content-y = min(0px, root.content-y + room - top);
+        } else if (top + height + room > root.visible-height) {
+            root.content-y = max(min(0px, root.visible-height - root.content-height),
+                root.content-y - (top + height + room - root.visible-height));
+        }
+    }
+}
+
+// The keyboard and screen-reader face of one cell; it covers the cell and
+// takes no clicks.
+export component RovingItem inherits FocusScope {
+    in property <int> cell-row;
+    in property <int> cell-column;
+    in property <int> current-row;
+    in property <int> current-column;
+    in property <bool> pending;
+    in property <int> pass;
+    in property <string> label;
+    out property <bool> here: root.cell-row == root.current-row && root.cell-column == root.current-column;
+    callback go(int, int);
+    callback arrived;
+    callback activate;
+    focus-on-click: false;
+    focus-on-tab-navigation: root.here;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activate(); }
+
+    changed pass => { root.claim(); }
+    function claim() {
+        if (root.pending && root.here) { self.focus(); }
+    }
+    // A cell scrolled into existence after the arrow asked for it.
+    late := Timer {
+        interval: 1ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.claim();
+        }
+    }
+    focus-gained => { root.arrived(); }
+    key-pressed(event) => {
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) { return reject; }
+        if (event.text == Key.UpArrow) {
+            root.go(root.cell-row - 1, root.cell-column);
+        } else if (event.text == Key.DownArrow) {
+            root.go(root.cell-row + 1, root.cell-column);
+        } else if (event.text == Key.LeftArrow) {
+            root.go(root.cell-row, root.cell-column - 1);
+        } else if (event.text == Key.RightArrow) {
+            root.go(root.cell-row, root.cell-column + 1);
+        } else if (event.text == Key.Return || event.text == Key.Space) {
+            root.activate();
+        } else { return reject; }
+        accept
+    }
+    FocusRing {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 6px;
+        shown: root.has-focus;
+    }
+}

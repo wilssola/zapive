@@ -5,14 +5,18 @@ import { KeyFocus, FocusRing } from "../a11y.slint";
 
 // A search result row: avatar, who, snippet and when.
 export component HitRow inherits TouchArea {
+    // Set by a list that gives the row its keyboard focus and label.
+    in property <bool> roving;
     in property <SearchHit> hit;
     mouse-cursor: pointer;
-    accessible-role: button;
-    accessible-label: root.hit.name + ", " + root.hit.snippet + ", " + root.hit.time;
-    accessible-action-default => { root.clicked(); }
-    forward-focus: key-focus;
+    // A constant role is all Slint takes, so the button is its own element.
+    if !root.roving: Rectangle {
+        accessible-role: button;
+        accessible-label: root.hit.name + ", " + root.hit.snippet + ", " + root.hit.time;
+        accessible-action-default => { root.clicked(); }
+    }
     key-focus := KeyFocus {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.roving;
         activate => { root.clicked(); }
     }
     height: 68px;
@@ -42,6 +46,7 @@ export component HitRow inherits TouchArea {
                 HorizontalLayout {
                     spacing: 6px;
                     Text {
+                        accessible-role: none;
                         text: root.hit.name;
                         color: Theme.text;
                         font-size: 14px;
@@ -49,6 +54,7 @@ export component HitRow inherits TouchArea {
                         horizontal-stretch: 1;
                     }
                     Text {
+                        accessible-role: none;
                         text: root.hit.time;
                         color: Theme.text-dim;
                         font-size: 11px;
@@ -56,6 +62,7 @@ export component HitRow inherits TouchArea {
                     }
                 }
                 Text {
+                    accessible-role: none;
                     text: root.hit.sender != "" ? root.hit.sender + ": " + root.hit.snippet : root.hit.snippet;
                     color: Theme.text-dim;
                     font-size: 13px;
