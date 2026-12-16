@@ -36,8 +36,8 @@ each feature. Anything not listed here is in
   messages on this device, close, delete, or exit a group.
 - **Drafts:** text you leave in a chat's composer is kept and shown as
   "Draft:" in the list.
-- **Hover prefetch:** resting the pointer on a chat for 120 ms loads its
-  latest messages so opening it is instant.
+- **Lazy loading:** a chat loads about a screenful of messages when opened
+  and older ones as you scroll up.
 
 ## Conversations
 

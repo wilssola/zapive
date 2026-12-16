@@ -132,6 +132,44 @@ Reading the table:
 - Thread count is 11 right after start and 6 once settled.
 - Minimized and hidden do not reduce memory (no trimming) but CPU stays zero.
 
+## Renderers (v0.36.0, 2026-12-16)
+
+The demo build of v0.36.0 with each renderer, on the machine above (GPU:
+NVIDIA RTX 5070 Ti), 1440x900 window, open chat with mock data.
+
+"Memory" is the **private working set**, what Task Manager shows in its Memory
+column, averaged over 30 s after a 10 s settle. "Commit" is private bytes.
+First window is the median of three starts.
+
+| Renderer (Settings → Appearance) | Memory, glass (MB) | Memory, opaque (MB) | Commit, glass (MB) | First window (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Software | **22.2** | **17.4** | 24.5 | 185 |
+| Skia software (what **Automatic** uses) | **42.4** | **32.4** | 44.8 | 189 |
+| FemtoVG (OpenGL) | 87.7 | 78.4 | 209.7 | 685 |
+| Skia WGPU (Direct3D 12) | 90.3 | 102.3 | 310.7 | 2602 |
+| Skia OpenGL | 94.2 | 76.8 | 219.9 | 765 |
+| Skia | 95.6 | 76.8 | 228.1 | 508 |
+| Vello | 122.9 | 114.8 | 455.1 | 1236 |
+| FemtoVG WGPU | 125.2 | 124.0 | 235.0 | 1322 |
+
+How to read it:
+
+- Any GPU surface loads the display driver into the process, which is most of
+  the gap between the software renderers and the rest. It depends on the GPU
+  and driver.
+- The software renderers draw on the CPU: idle CPU was below 2 % of one core
+  here, but animation and scrolling cost more than on the GPU.
+- The demo never trims its working set. The installed app hands idle pages
+  back to Windows after 8 s without input, so its idle reading is lower than
+  these; it also carries the WhatsApp client, the stores and the media cache,
+  so its busy reading is higher.
+- Skia WGPU needs Direct3D 12 on Windows. v0.36.0 let wgpu pick Vulkan and
+  closed on start; these figures are with the backend forced to Direct3D 12.
+- Single machine, few runs: treat differences of a few MB as noise. Skia WGPU
+  was also the least steady (first window between 1.6 and 6.3 s).
+
+Raw lines: `scripts/bench/results/renderers-v0.36.0.jsonl`.
+
 ## Limitations
 
 - Single 60 s run per scenario except cold start. Differences under about 1 %
