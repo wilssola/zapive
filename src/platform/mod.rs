@@ -18,6 +18,10 @@ pub use windows::*;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(target_os = "macos")]
+mod macos_glass;
+#[cfg(target_os = "macos")]
+pub use macos_glass::{apply_glass_backdrop, set_glass_appearance};
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;

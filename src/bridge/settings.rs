@@ -189,6 +189,13 @@ impl Bridge {
             "light" => self.ui.set_dark_theme(false),
             _ => self.ui.set_dark_theme(crate::platform::system_dark()),
         }
+        #[cfg(target_os = "macos")]
+        {
+            use slint::winit_030::WinitWindowAccessor;
+            self.ui
+                .window()
+                .with_winit_window(|window| crate::platform::set_glass_appearance(window, mode));
+        }
         self.sync_call_theme();
         #[cfg(windows)]
         crate::platform::set_title_bar_theme(self.ui.get_dark_theme(), self.ui.get_glass());

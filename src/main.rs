@@ -454,17 +454,30 @@ fn apply_native_backdrop(ui: &AppWindow) {
             }
         });
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            let is_kde_wayland = std::env::var("XDG_SESSION_TYPE")
-                .is_ok_and(|session| session.eq_ignore_ascii_case("wayland"))
-                && std::env::var("XDG_CURRENT_DESKTOP")
-                    .is_ok_and(|desktop| desktop.to_ascii_uppercase().contains("KDE"));
-            if !is_kde_wayland {
+        let weak = ui.as_weak();
+        let _ = slint::spawn_local(async move {
+            let Some(ui) = weak.upgrade() else {
                 return;
+            };
+            use slint::winit_030::WinitWindowAccessor;
+            if let Ok(window) = ui.window().winit_window().await {
+                platform::set_glass_appearance(&window, &ui.get_theme_mode());
+                if platform::apply_glass_backdrop(&window) {
+                    ui.set_native_backdrop(true);
+                }
             }
+        });
+    }
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    {
+        let is_kde_wayland = std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|session| session.eq_ignore_ascii_case("wayland"))
+            && std::env::var("XDG_CURRENT_DESKTOP")
+                .is_ok_and(|desktop| desktop.to_ascii_uppercase().contains("KDE"));
+        if !is_kde_wayland {
+            return;
         }
         let weak = ui.as_weak();
         let _ = slint::spawn_local(async move {
@@ -478,7 +491,10 @@ fn apply_native_backdrop(ui: &AppWindow) {
             }
         });
     }
-    #[cfg(not(any(windows, unix)))]
+    #[cfg(any(
+        all(target_vendor = "apple", not(target_os = "macos")),
+        not(any(windows, unix))
+    ))]
     {
         let _ = ui;
     }
