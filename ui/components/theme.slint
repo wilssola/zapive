@@ -61,6 +61,10 @@ export global Theme {
     in-out property <color> wp-custom-bg: #efeae2;
     in-out property <color> wp-custom-fg: #111b2114;
     in-out property <float> wp-scale: 1.0;
+    // A picture of the user's own, shown instead of the doodles.
+    in-out property <image> wp-image;
+    callback pick-wallpaper-image();
+    callback clear-wallpaper-image();
     out property <color> wp-default-bg: dark ? #0b1a20 : #efeae2;
     out property <color> wp-default-fg: dark ? #ffffff10 : #111b2116;
     out property <color> wp-base-bg: wp-custom ? wp-custom-bg : wp-default-bg;

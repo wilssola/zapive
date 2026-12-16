@@ -593,14 +593,34 @@ export component SettingsLayer inherits ModalLayer {
                                 }
                             }
                             SettingsRow {
+                                label: @tr("settings.wallpaper.picture");
+                                height: 50px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: end;
+                                    horizontal-stretch: 1;
+                                    if Theme.wp-image.width > 0: DialogButton {
+                                        label: @tr("settings.wallpaper.picture_remove");
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { Theme.clear-wallpaper-image(); }
+                                    }
+                                    DialogButton {
+                                        label: @tr("settings.wallpaper.picture_choose");
+                                        y: (parent.height - self.height) / 2;
+                                        clicked => { Theme.pick-wallpaper-image(); }
+                                    }
+                                }
+                            }
+                            SettingsRow {
                                 label: @tr("settings.wallpaper.reset");
                                 height: 50px;
                                 DialogButton {
                                     label: @tr("settings.wallpaper.reset_button");
                                     y: (parent.height - self.height) / 2;
-                                    enabled: Theme.wp-custom || Theme.wp-scale != 1.0;
-                                    opacity: Theme.wp-custom || Theme.wp-scale != 1.0 ? 1.0 : 0.4;
+                                    enabled: Theme.wp-custom || Theme.wp-scale != 1.0 || Theme.wp-image.width > 0;
+                                    opacity: self.enabled ? 1.0 : 0.4;
                                     clicked => {
+                                        Theme.clear-wallpaper-image();
                                         root.wallpaper-reset();
                                         root.wallpaper-scale-changed(1.0);
                                     }

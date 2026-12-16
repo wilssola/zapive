@@ -1,6 +1,13 @@
 // Appearance, notification and privacy settings and the PIN.
 use super::*;
 
+// Longest edge of a custom wallpaper; about 4 MB of pixels.
+const WALLPAPER_PX: u32 = 1280;
+
+fn wallpaper_file() -> std::path::PathBuf {
+    crate::paths::data_dir().join("wallpaper.bin")
+}
+
 impl Bridge {
     pub(super) fn handle_style(&mut self, style: &str) {
         self.ui.set_theme_style(style.into());
@@ -141,7 +148,45 @@ impl Bridge {
         }
     }
 
+    pub(super) fn pick_wallpaper_image(&mut self) {
+        let Some(key) = self.vault.as_ref().map(|v| v.key_handle()) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .add_filter(t("picker.images"), &["jpg", "jpeg", "png", "webp"])
+                .pick_file();
+            let Some(path) = picked else { return };
+            // Stored sealed, at the size it is shown.
+            let decoded = std::fs::read(&path).ok().and_then(|bytes| {
+                let image = crate::media::decode_bytes(&bytes, WALLPAPER_PX)?;
+                std::fs::write(wallpaper_file(), key.encrypt_bytes(&bytes)).ok()?;
+                Some(image)
+            });
+            ui_apply(move |b| match decoded {
+                Some(image) => b.show_wallpaper_image(image_of(&image)),
+                None => b.message_action_failed(&t("settings.wallpaper.picture_failed")),
+            });
+        });
+    }
+
+    pub(super) fn clear_wallpaper_image(&mut self) {
+        let _ = std::fs::remove_file(wallpaper_file());
+        self.show_wallpaper_image(slint::Image::default());
+    }
+
+    fn show_wallpaper_image(&self, image: slint::Image) {
+        self.ui.global::<crate::Theme>().set_wp_image(image);
+    }
+
     pub(super) fn load_wallpaper(&mut self, vault: &Vault) {
+        if let Some(image) = std::fs::read(wallpaper_file())
+            .ok()
+            .and_then(|sealed| vault.key_handle().decrypt_bytes(&sealed).ok())
+            .and_then(|bytes| crate::media::decode_bytes(&bytes, WALLPAPER_PX))
+        {
+            self.show_wallpaper_image(image_of(&image));
+        }
         let bg = vault
             .setting_get("chat_wallpaper_bg")
             .as_deref()

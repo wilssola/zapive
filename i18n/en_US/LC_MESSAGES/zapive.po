@@ -2514,3 +2514,15 @@ msgstr "Listen to recording"
 
 msgid "accessibility.stop_preview"
 msgstr "Stop listening"
+
+msgid "settings.wallpaper.picture"
+msgstr "Your own picture"
+
+msgid "settings.wallpaper.picture_choose"
+msgstr "Choose"
+
+msgid "settings.wallpaper.picture_remove"
+msgstr "Remove"
+
+msgid "settings.wallpaper.picture_failed"
+msgstr "That picture could not be used."

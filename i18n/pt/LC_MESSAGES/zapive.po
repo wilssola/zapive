@@ -2516,3 +2516,15 @@ msgstr "Ouvir gravação"
 
 msgid "accessibility.stop_preview"
 msgstr "Parar de ouvir"
+
+msgid "settings.wallpaper.picture"
+msgstr "Imagem própria"
+
+msgid "settings.wallpaper.picture_choose"
+msgstr "Escolher"
+
+msgid "settings.wallpaper.picture_remove"
+msgstr "Remover"
+
+msgid "settings.wallpaper.picture_failed"
+msgstr "Não foi possível usar essa imagem."

@@ -398,6 +398,10 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
         defer(move |b| b.decline_silenced_call(&id));
     });
     ui.on_wallpaper_reset(|| defer(|b| b.reset_wallpaper()));
+    ui.global::<crate::Theme>()
+        .on_pick_wallpaper_image(|| defer(|b| b.pick_wallpaper_image()));
+    ui.global::<crate::Theme>()
+        .on_clear_wallpaper_image(|| defer(|b| b.clear_wallpaper_image()));
     ui.on_wallpaper_scale_changed(|scale| defer(move |b| b.handle_wallpaper_scale(scale)));
     ui.on_graphics_renderer_changed(|index| defer(move |b| b.handle_graphics_choice(index)));
     ui.on_ui_scale_changed(|index| defer(move |b| b.handle_ui_scale(index)));

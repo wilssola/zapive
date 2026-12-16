@@ -1062,6 +1062,16 @@ mod tests {
     }
 
     #[test]
+    fn the_wallpaper_doodles_are_drawn_on_transparency() {
+        let tile = image::load_from_memory(include_bytes!("../ui/wallpaper-tile.png"))
+            .unwrap()
+            .to_rgba8();
+        let clear = tile.pixels().filter(|p| p[3] < 32).count();
+        assert!(clear > tile.len() / 8, "{clear} clear pixels");
+        assert!(tile.pixels().any(|p| p[3] > 200));
+    }
+
+    #[test]
     fn bubble_pictures_are_decoded_for_the_display_scale() {
         assert_eq!(bubble_edge(1.0), 380);
         assert_eq!(bubble_edge(1.5), 570);
