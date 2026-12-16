@@ -689,23 +689,27 @@ mod idle_event_tests {
             });
             slint::Timer::single_shot(Duration::from_millis(100), || {
                 deliver(group_batch(IDLE_GROUP, "RED-BUG006-IDLE", "red-idle-text"));
-            });
-            slint::Timer::single_shot(Duration::from_millis(600), || {
-                apply_now(|b| b.set_window_idle(false));
-                deliver(group_batch(
-                    ACTIVE_GROUP,
-                    "RED-BUG006-ACTIVE",
-                    "red-active-text",
-                ));
-            });
-            slint::Timer::single_shot(Duration::from_millis(1300), move || {
-                let idle = check(&snapshot(IDLE_GROUP), IDLE_GROUP, "red-idle-text");
-                let active = check(&snapshot(ACTIVE_GROUP), ACTIVE_GROUP, "red-active-text");
-                drop(ui);
-                done(if idle.is_ok() && active.is_ok() {
-                    Ok(())
-                } else {
-                    Err(format!("idle: {idle:?}; active: {active:?}"))
+                // Each step is scheduled by the one before it. Timers set up
+                // together all expire at once on a slow machine, and the check
+                // then runs before the delivered messages are handled.
+                slint::Timer::single_shot(Duration::from_millis(500), move || {
+                    apply_now(|b| b.set_window_idle(false));
+                    deliver(group_batch(
+                        ACTIVE_GROUP,
+                        "RED-BUG006-ACTIVE",
+                        "red-active-text",
+                    ));
+                    slint::Timer::single_shot(Duration::from_millis(700), move || {
+                        let idle = check(&snapshot(IDLE_GROUP), IDLE_GROUP, "red-idle-text");
+                        let active =
+                            check(&snapshot(ACTIVE_GROUP), ACTIVE_GROUP, "red-active-text");
+                        drop(ui);
+                        done(if idle.is_ok() && active.is_ok() {
+                            Ok(())
+                        } else {
+                            Err(format!("idle: {idle:?}; active: {active:?}"))
+                        });
+                    });
                 });
             });
         });
