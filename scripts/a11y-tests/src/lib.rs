@@ -82,13 +82,125 @@ mod tests {
         }
     }
 
+    slint::slint! {
+        import { RovingList, RovingItem } from "../../../ui/components/a11y.slint";
+        export component Grid inherits Window {
+            width: 200px;
+            height: 120px;
+            out property <int> at-row: -1;
+            out property <int> at-column: -1;
+            out property <int> activations;
+            public function enter() { list.go(0, 0); }
+            list := RovingList {
+                rows: 30;
+                for r in 30: Rectangle {
+                    height: 40px;
+                    for c in 3: Rectangle {
+                        x: c * 50px;
+                        width: 40px;
+                        RovingItem {
+                            cell-row: r;
+                            cell-column: c;
+                            current-row: list.current-row;
+                            current-column: list.current-column;
+                            pending: list.pending;
+                            pass: list.pass;
+                            label: "cell";
+                            go(to-row, to-column) => {
+                                if (to-column >= 0 && to-column < 3) { list.go(to-row, to-column); }
+                            }
+                            arrived => {
+                                root.at-row = r;
+                                root.at-column = c;
+                                list.arrived(r, c, self.absolute-position.y - list.absolute-position.y, 40px);
+                            }
+                            activate => { root.activations += 1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arrows_walk_a_grid_past_what_is_on_screen() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Grid::new().unwrap();
+        ui.show().unwrap();
+        settle();
+        ui.invoke_enter();
+        settle();
+        assert_eq!((ui.get_at_row(), ui.get_at_column()), (0, 0));
+        key(&ui, Key::RightArrow);
+        settle();
+        for _ in 0..20 {
+            key(&ui, Key::DownArrow);
+            settle();
+        }
+        assert_eq!((ui.get_at_row(), ui.get_at_column()), (20, 1));
+        key(&ui, Key::UpArrow);
+        key(&ui, Key::Return);
+        settle();
+        assert_eq!((ui.get_at_row(), ui.get_activations()), (19, 1));
+    }
+
+    slint::slint! {
+        import { PickerLayer } from "../../../ui/components/chat-popovers.slint";
+        export component Picker inherits Window {
+            width: 600px;
+            height: 700px;
+            out property <string> picked;
+            PickerLayer {
+                open: true;
+                picker-open: true;
+                picker-tab: "emoji";
+                conv-h: 700px;
+                emoji-rows: [
+                    { label: "First", cells: [] },
+                    { label: "", cells: ["a", "b", "c"] },
+                    { label: "Second", cells: [] },
+                    { label: "", cells: ["d"] },
+                ];
+                emoji-pick(e) => { root.picked = e; }
+            }
+        }
+    }
+
+    #[test]
+    fn emoji_arrows_skip_headings_and_short_rows() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Picker::new().unwrap();
+        ui.show().unwrap();
+        settle();
+        // Past the four picker tabs to the grid's single Tab stop.
+        for _ in 0..5 {
+            key(&ui, Key::Tab);
+            settle();
+        }
+        for (keys, expected) in [
+            (vec![], "a"),
+            (vec![Key::RightArrow, Key::RightArrow, Key::RightArrow], "c"),
+            (vec![Key::DownArrow], "d"),
+            (vec![Key::UpArrow], "a"),
+            (vec![Key::UpArrow], "a"),
+        ] {
+            for k in keys {
+                key(&ui, k);
+                settle();
+            }
+            key(&ui, Key::Return);
+            settle();
+            assert_eq!(ui.get_picked(), expected);
+        }
+    }
+
     fn settle() {
         for _ in 0..160 {
             i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
         }
     }
 
-    fn key(ui: &Harness, key: Key) {
+    fn key(ui: &impl ComponentHandle, key: Key) {
         let text: slint::SharedString = key.into();
         ui.window()
             .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });

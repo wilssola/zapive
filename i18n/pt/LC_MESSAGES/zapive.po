@@ -2567,3 +2567,15 @@ msgstr "O efeito do sistema por trás do estilo vidro."
 
 msgid "settings.appearance.material_auto"
 msgstr "Automático"
+
+msgid "accessibility.gif_cell"
+msgstr "GIF, linha {}, item {}"
+
+msgid "accessibility.sticker_cell"
+msgstr "Figurinha, linha {}, item {}"
+
+msgid "accessibility.selected_item"
+msgstr "Selecionado: {}"
+
+msgid "chat.picker.emoji"
+msgstr "Emoji"
