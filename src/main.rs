@@ -48,6 +48,8 @@ mod search;
 mod single;
 mod sound;
 mod store;
+#[cfg(windows)]
+mod surface;
 mod tls;
 mod translation;
 mod ui_scale;
@@ -220,7 +222,16 @@ fn main() {
         let last_input = std::rc::Rc::new(std::cell::Cell::new(std::time::Instant::now()));
         let seen_input = last_input.clone();
         let mut trimmed: Option<std::time::Instant> = None;
+        #[cfg(windows)]
+        let watch = std::rc::Rc::new(std::cell::RefCell::new(surface::SurfaceWatch::default()));
+        #[cfg(windows)]
+        let (polled_watch, polled_ui) = (watch.clone(), ui.as_weak());
         idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_POLL, move || {
+            // Display changes that reach the window as no event at all.
+            #[cfg(windows)]
+            if let Some(ui) = polled_ui.upgrade() {
+                surface::check(ui.window(), &polled_watch);
+            }
             let input = seen_input.get();
             if trim_due(
                 input.elapsed(),
@@ -294,6 +305,15 @@ fn main() {
                 _ => {}
             }
             bridge::handle_file_drop_event(event);
+            #[cfg(windows)]
+            if matches!(
+                event,
+                WindowEvent::Resized(_)
+                    | WindowEvent::Focused(true)
+                    | WindowEvent::ScaleFactorChanged { .. }
+            ) {
+                surface::check(window, &watch);
+            }
             if let WindowEvent::Resized(size) = event {
                 // A minimized window reports a zero size.
                 let idle = size.width == 0 || size.height == 0;
