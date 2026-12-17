@@ -144,16 +144,19 @@ First window is the median of three starts.
 | Renderer (Settings → Appearance) | Memory, glass (MB) | Memory, opaque (MB) | Commit, glass (MB) | First window (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | Software | **22.2** | **17.4** | 24.5 | 185 |
-| Skia software (what **Automatic** uses) | **42.4** | **32.4** | 44.8 | 189 |
+| Skia software | **42.4** | **32.4** | 44.8 | 189 |
 | FemtoVG (OpenGL) | 87.7 | 78.4 | 209.7 | 685 |
 | Skia WGPU (Direct3D 12) | 90.3 | 102.3 | 310.7 | 2602 |
 | Skia OpenGL | 94.2 | 76.8 | 219.9 | 765 |
-| Skia | 95.6 | 76.8 | 228.1 | 508 |
+| Skia (default) | 95.6 | 76.8 | 228.1 | 508 |
 | Vello | 122.9 | 114.8 | 455.1 | 1236 |
 | FemtoVG WGPU | 125.2 | 124.0 | 235.0 | 1322 |
 
 How to read it:
 
+- Skia is the default. **Automatic** hands the choice to Slint, which also
+  starts with Skia and falls back to FemtoVG, then the software renderer.
+  Pick **Software** or keep an eye on the table if memory matters most.
 - Any GPU surface loads the display driver into the process, which is most of
   the gap between the software renderers and the rest. It depends on the GPU
   and driver.
@@ -180,7 +183,7 @@ Raw lines: `scripts/bench/results/renderers-v0.36.0.jsonl`.
   was not verified visually, so its CPU number must not be read as a scroll
   cost. A real scroll test needs in-app scripting (a `--demo-script` mode) or UI
   automation.
-- GPU use is not measured (the app renders with Skia software).
+- GPU use is not measured (these runs rendered with Skia software).
 - Time to first window is a polling proxy, not time to first painted frame.
 
 ## How to reproduce

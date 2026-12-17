@@ -200,11 +200,11 @@ release build in demo mode (offline mock chats), Windows 11 26H2, Ryzen 7
 | Renderer (Settings → Appearance) | Memory, glass (MB) | Memory, opaque (MB) | Commit, glass (MB) | First window (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | Software | **22.2** | **17.4** | 24.5 | 185 |
-| Skia software (what **Automatic** uses) | **42.4** | **32.4** | 44.8 | 189 |
+| Skia software | **42.4** | **32.4** | 44.8 | 189 |
 | FemtoVG (OpenGL) | 87.7 | 78.4 | 209.7 | 685 |
 | Skia WGPU (Direct3D 12) | 90.3 | 102.3 | 310.7 | 2602 |
 | Skia OpenGL | 94.2 | 76.8 | 219.9 | 765 |
-| Skia | 95.6 | 76.8 | 228.1 | 508 |
+| Skia (default) | 95.6 | 76.8 | 228.1 | 508 |
 | Vello | 122.9 | 114.8 | 455.1 | 1236 |
 | FemtoVG WGPU | 125.2 | 124.0 | 235.0 | 1322 |
 

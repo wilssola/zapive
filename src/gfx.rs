@@ -13,6 +13,9 @@ pub enum GfxChoice {
 }
 
 impl GfxChoice {
+    // What a start with no saved choice uses.
+    pub const DEFAULT: GfxChoice = GfxChoice::Skia;
+
     pub const ALL: [GfxChoice; 8] = [
         GfxChoice::Auto,
         GfxChoice::Wgpu,
@@ -144,9 +147,7 @@ pub fn forced_wgpu_backend(first: Option<&Attempt>, windows: bool) -> Option<&'s
 pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
     let choice = effective_choice(choice, compiled);
     let first = match choice {
-        // A GPU surface loads the display driver into the process: on the
-        // machines measured it cost more memory than the rest of the UI.
-        GfxChoice::Auto if compiled.skia_software => Some("skia-software"),
+        // No name: Slint picks, and falls back if a window cannot open.
         GfxChoice::Auto => None,
         GfxChoice::Wgpu => Some("skia-wgpu"),
         GfxChoice::Skia => Some("skia"),
@@ -173,13 +174,13 @@ pub fn attempts(choice: GfxChoice, compiled: &Compiled) -> Vec<Attempt> {
 
 pub fn parse_file(text: &str) -> GfxChoice {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return GfxChoice::Auto;
+        return GfxChoice::DEFAULT;
     };
     value
         .get("renderer")
         .and_then(serde_json::Value::as_str)
         .and_then(GfxChoice::parse)
-        .unwrap_or(GfxChoice::Auto)
+        .unwrap_or(GfxChoice::DEFAULT)
 }
 
 pub fn to_file(choice: GfxChoice) -> String {
@@ -187,7 +188,7 @@ pub fn to_file(choice: GfxChoice) -> String {
 }
 
 pub fn resolve(file: Option<&str>) -> GfxChoice {
-    file.map(parse_file).unwrap_or(GfxChoice::Auto)
+    file.map(parse_file).unwrap_or(GfxChoice::DEFAULT)
 }
 
 pub fn config_path(dir: &Path) -> PathBuf {
@@ -298,7 +299,7 @@ pub fn restart_needed(chosen: GfxChoice, compiled: &Compiled) -> bool {
 }
 
 pub fn needs_restart(chosen: GfxChoice, startup: Option<GfxChoice>, compiled: &Compiled) -> bool {
-    let startup = effective_choice(startup.unwrap_or(GfxChoice::Auto), compiled);
+    let startup = effective_choice(startup.unwrap_or(GfxChoice::DEFAULT), compiled);
     effective_choice(chosen, compiled) != startup
 }
 
@@ -399,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn file_that_is_broken_or_unknown_means_auto() {
+    fn file_that_is_broken_or_unknown_means_the_default() {
         for bad in [
             "",
             "   ",
@@ -414,7 +415,7 @@ mod tests {
             "null",
             "\u{feff}",
         ] {
-            assert_eq!(parse_file(bad), GfxChoice::Auto, "{bad:?}");
+            assert_eq!(parse_file(bad), GfxChoice::Skia, "{bad:?}");
         }
     }
 
@@ -494,16 +495,19 @@ mod tests {
     }
 
     #[test]
-    fn auto_prefers_skia_software_to_keep_the_gpu_driver_unloaded() {
-        let all = Compiled::everything();
+    fn auto_leaves_the_renderer_to_slint() {
         assert_eq!(
-            attempts(GfxChoice::Auto, &all),
-            vec![Some("skia-software"), Some("software")]
+            attempts(GfxChoice::Auto, &Compiled::everything()),
+            vec![None, Some("skia-software"), Some("software")]
         );
-        assert_eq!(
-            attempts(GfxChoice::Auto, &Compiled::skia_software_only()),
-            vec![Some("skia-software")]
-        );
+    }
+
+    #[test]
+    fn nothing_saved_means_skia() {
+        for unsaved in [None, Some("garbage"), Some("{}")] {
+            assert_eq!(resolve(unsaved), GfxChoice::Skia, "{unsaved:?}");
+        }
+        assert_eq!(resolve(Some(&to_file(GfxChoice::Auto))), GfxChoice::Auto);
     }
 
     #[test]
@@ -559,13 +563,11 @@ mod tests {
     }
 
     #[test]
-    fn resolve_reads_only_the_saved_file_and_defaults_to_auto() {
-        assert_eq!(resolve(None), GfxChoice::Auto);
+    fn resolve_reads_the_saved_file() {
         assert_eq!(
             resolve(Some(&to_file(GfxChoice::OpenGl))),
             GfxChoice::OpenGl
         );
-        assert_eq!(resolve(Some("garbage")), GfxChoice::Auto);
     }
 
     #[test]
@@ -703,8 +705,8 @@ mod tests {
         let all = Compiled::everything();
         assert!(!needs_restart(GfxChoice::Skia, Some(GfxChoice::Skia), &all));
         assert!(needs_restart(GfxChoice::Wgpu, Some(GfxChoice::Skia), &all));
-        assert!(!needs_restart(GfxChoice::Auto, None, &all));
-        assert!(needs_restart(GfxChoice::Software, None, &all));
+        assert!(!needs_restart(GfxChoice::Skia, None, &all));
+        assert!(needs_restart(GfxChoice::Auto, None, &all));
         let sw = Compiled::skia_software_only();
         assert!(!needs_restart(GfxChoice::Auto, Some(GfxChoice::Wgpu), &sw));
     }
