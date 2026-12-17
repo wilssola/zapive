@@ -37,6 +37,27 @@ pub(super) fn frame_at(
     })
 }
 
+// A row whose bitmap was released holds a 1x1 stand-in, not an empty image,
+// so "has a width" would call it loaded.
+fn has_bitmap(picture: &slint::Image) -> bool {
+    let size = picture.size();
+    size.width > 1 || size.height > 1
+}
+
+// Whether a row's media is on screen as it should be. A sticker keeps
+// `mediaReady` when its bitmap goes, so the bitmap itself has to be checked.
+fn media_is_loaded(
+    kind: MessageKind,
+    media_ready: bool,
+    picture: &slint::Image,
+    has_link_thumb: bool,
+) -> bool {
+    let visual = matches!(kind, MessageKind::Image | MessageKind::Video);
+    (visual && media_ready && (has_bitmap(picture) || kind == MessageKind::Video))
+        || (!visual && kind != MessageKind::Text && media_ready)
+        || (kind == MessageKind::Text && has_link_thumb)
+}
+
 pub(super) const DECODE_CACHE_MAX: usize = 50;
 
 // The count cap alone is not a memory bound: photos are decoded at up to
@@ -312,14 +333,7 @@ impl Bridge {
         let loaded = (0..self.messages_model.row_count())
             .filter_map(|i| self.messages_model.row_data(i))
             .find(|row| row.id == id)
-            .map(|row| {
-                let visual = matches!(m.kind, MessageKind::Image | MessageKind::Video);
-                (visual
-                    && row.mediaReady
-                    && (row.picture.size().width > 0 || m.kind == MessageKind::Video))
-                    || (!visual && m.kind != MessageKind::Text && row.mediaReady)
-                    || (m.kind == MessageKind::Text && row.hasLinkThumb)
-            })
+            .map(|row| media_is_loaded(m.kind, row.mediaReady, &row.picture, row.hasLinkThumb))
             .unwrap_or(true);
         if !loaded {
             self.request_automatic_media(&m);
@@ -359,7 +373,7 @@ impl Bridge {
             if near {
                 continue;
             }
-            let has_pic = row.picture.size().width > 0;
+            let has_pic = has_bitmap(&row.picture);
             if !has_pic && !row.hasLinkThumb {
                 continue;
             }
@@ -1075,6 +1089,22 @@ impl Bridge {
 #[cfg(test)]
 mod lru_tests {
     use super::*;
+
+    #[test]
+    fn a_released_picture_is_not_a_loaded_one() {
+        let released = crate::qr::empty_image();
+        let real =
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(8, 8));
+        // A sticker keeps `mediaReady` when its bitmap is released.
+        assert!(!media_is_loaded(MessageKind::Image, true, &released, false));
+        assert!(media_is_loaded(MessageKind::Image, true, &real, false));
+        assert!(!media_is_loaded(MessageKind::Image, false, &real, false));
+        assert!(media_is_loaded(MessageKind::Video, true, &released, false));
+        assert!(media_is_loaded(MessageKind::Audio, true, &released, false));
+        assert!(!media_is_loaded(MessageKind::Doc, false, &released, false));
+        assert!(media_is_loaded(MessageKind::Text, false, &released, true));
+        assert!(!media_is_loaded(MessageKind::Text, false, &released, false));
+    }
 
     #[test]
     fn frames_follow_their_own_durations() {
