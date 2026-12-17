@@ -135,6 +135,8 @@ pub fn trim_working_set() {
     }
 }
 
+pub fn tune_allocator() {}
+
 pub fn focus_window() {
     if let Some(hwnd) = find_own_window("Zapive") {
         raise(hwnd);
