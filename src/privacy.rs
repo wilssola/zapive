@@ -1,14 +1,16 @@
-// The picture shown in place of a real one while privacy mode is on: a few
-// averaged colours scaled back up smoothly (the blurhash look). It keeps the
-// palette and none of the detail, and is built once per picture instead of
-// blurring every frame.
+// The picture shown in place of a real one while privacy mode is on: a small
+// copy under a wide Gaussian blur. It keeps the colours and the rough shapes
+// and none of the detail, and is built once per picture instead of blurring
+// every frame.
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::{cell::RefCell, collections::VecDeque, hash::Hasher};
 
-const GRID: u32 = 6;
-const OUT: u32 = 48;
-// Stand-ins are about 9 KB each.
-const CACHE_MAX: usize = 128;
+// Sides of the stand-in, enough for a round picture on a high-density screen.
+const OUT: u32 = 96;
+// Blur radius in stand-in pixels: an eighth of the side, past telling a face.
+const SIGMA: f32 = 8.0;
+// Stand-ins are 36 KB each.
+const CACHE_MAX: usize = 96;
 // Bytes sampled to tell pictures apart without keeping them alive.
 const SAMPLES: usize = 1024;
 
@@ -160,8 +162,8 @@ fn stand_in(w: u32, h: u32, bytes: &[u8]) -> Option<Image> {
         return None;
     }
     let source = image::ImageBuffer::<image::Rgba<u8>, &[u8]>::from_raw(w, h, bytes)?;
-    let tiny = image::imageops::thumbnail(&source, GRID, GRID);
-    let soft = image::imageops::resize(&tiny, OUT, OUT, image::imageops::FilterType::CatmullRom);
+    let small = image::imageops::thumbnail(&source, OUT, OUT);
+    let soft = image::imageops::fast_blur(&small, SIGMA);
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(OUT, OUT);
     buffer.make_mut_bytes().copy_from_slice(soft.as_raw());
     Some(Image::from_rgba8(buffer))
@@ -255,6 +257,26 @@ mod tests {
         let width = soft.width() as usize;
         let edge = soft.as_slice()[width / 2 * width + 1];
         assert!(edge.b > edge.r, "{} {}", edge.r, edge.b);
+    }
+
+    #[test]
+    fn a_stand_in_has_no_fine_detail_and_no_blocks() {
+        // One-pixel stripes: detail that must not survive.
+        let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(96, 96);
+        for (i, px) in buffer.make_mut_slice().iter_mut().enumerate() {
+            let v = if (i % 96) % 2 == 0 { 0 } else { 255 };
+            *px = Rgba8Pixel {
+                r: v,
+                g: v,
+                b: v,
+                a: 255,
+            };
+        }
+        let soft = blurred(&Image::from_rgba8(buffer)).to_rgba8().unwrap();
+        for pair in soft.as_slice()[..OUT as usize].windows(2) {
+            assert!(pair[0].r.abs_diff(pair[1].r) < 4);
+        }
+        assert!(soft.as_slice()[OUT as usize / 2].r.abs_diff(127) < 8);
     }
 
     #[test]
