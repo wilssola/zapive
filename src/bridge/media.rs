@@ -332,13 +332,19 @@ impl Bridge {
         }
         self.row_gc_queued = true;
         self.once(500, |b| {
-            b.row_gc_queued = false;
-            b.gc_row_images();
+            // A row reports only when it moves, so one that is on screen
+            // and still looks as old as one that left: ask before releasing.
+            b.ui.invoke_request_row_geometry();
+            b.once(100, |b| {
+                b.row_gc_queued = false;
+                b.gc_row_images();
+            });
         });
     }
 
     // Rows that have not reported a position since the last two scroll
     // steps are off screen: their bitmaps go, the row keeps its size.
+    // `schedule_row_gc` asks every row on screen to report just before.
     pub(super) fn gc_row_images(&mut self) {
         let epoch = self.geom_epoch;
         let mut freed = 0usize;

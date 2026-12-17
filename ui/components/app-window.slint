@@ -405,6 +405,10 @@ export component AppWindow inherits Window {
         return (y * 1px - msg-list.absolute-position.y) / 1px;
     }
     private property <int> geom-request;
+    // Every row on screen answers with `row-geom`.
+    public function request-row-geometry() {
+        root.geom-request += 1;
+    }
     // How far the pointer is past the top (negative) or bottom (positive)
     // band where a selection drag scrolls the conversation.
     public function message-drag-edge(y: float) -> float {
