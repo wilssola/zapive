@@ -66,6 +66,8 @@ use tokio::runtime::Runtime;
 pub(crate) static RT: OnceLock<Runtime> = OnceLock::new();
 
 fn main() {
+    // Before any thread exists.
+    platform::tune_allocator();
     tls::install();
     // Demo mode comes first: it redirects the data directories before any
     // code can open the real vault or cache.

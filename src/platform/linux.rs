@@ -1,5 +1,23 @@
-// Only Windows has a working set to trim.
-pub fn trim_working_set() {}
+// glibc keeps freed heap pages for reuse. After the idle caches are dropped,
+// ask it to give them back. Other C libraries have no such call.
+pub fn trim_working_set() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: plain allocator maintenance; 0 keeps no padding at the top.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+// glibc gives each busy thread its own heap arena, and the runtime's worker
+// threads would each hold freed pages of their own. Two arenas are plenty for
+// this app and keep the resident size down. Called before any thread starts.
+pub fn tune_allocator() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: mallopt only sets a limit, and nothing else is running yet.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
 
 pub fn focus_window() {
     let _ = std::process::Command::new("wmctrl")
