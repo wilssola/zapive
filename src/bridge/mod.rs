@@ -668,6 +668,73 @@ mod idle_event_tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    // A row reports its position only when it moves, so one that is on screen
+    // and still must not be taken for one that scrolled away.
+    #[test]
+    fn a_picture_on_screen_survives_the_off_screen_release() {
+        let _turn = BRIDGE_TEST.lock().unwrap_or_else(|held| held.into_inner());
+        const GROUP: &str = "120363000000000004@g.us";
+        let path = std::env::temp_dir().join(format!("zapive-gc-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = path.to_string_lossy().to_string();
+        ui_thread::run(move |done| {
+            let ui = AppWindow::new().expect("create Slint component");
+            wiring::install(&ui, WaService::detached());
+            apply_now(|b| {
+                let mut vault = Vault::open_at(&db).expect("temp vault");
+                vault.open().expect("open temp vault");
+                b.vault = Some(vault);
+                b.epoch = 0;
+                b.notifications = false;
+                b.ui.set_message_sound(false);
+            });
+            ui.set_screen("main".into());
+            ui.show().expect("show window");
+            deliver(group_batch(GROUP, "GC-1", "first"));
+            slint::Timer::single_shot(Duration::from_millis(400), move || {
+                apply_now(|b| b.open_dm(GROUP, None));
+                slint::Timer::single_shot(Duration::from_millis(600), move || {
+                    apply_now(|b| {
+                        b.patch_row("GC-1", |row| {
+                            let pixels = slint::SharedPixelBuffer::new(8, 8);
+                            row.picture = slint::Image::from_rgba8(pixels);
+                            row.sticker = true;
+                        });
+                    });
+                    // Once the new content has been laid out, and reported.
+                    slint::Timer::single_shot(Duration::from_millis(600), || {
+                        apply_now(|b| {
+                            // Scroll steps that left this row where it was.
+                            b.geom_epoch = b.geom_epoch.wrapping_add(5);
+                            b.schedule_row_gc();
+                        });
+                    });
+                    slint::Timer::single_shot(Duration::from_millis(1800), move || {
+                        let seen = Cell::new(None);
+                        apply_now(|b| {
+                            use slint::Model as _;
+                            seen.set(
+                                (0..b.messages_model.row_count())
+                                    .filter_map(|i| b.messages_model.row_data(i))
+                                    .find(|row| row.id == "GC-1")
+                                    .map(|row| row.picture.size().width),
+                            );
+                        });
+                        let width = seen.into_inner();
+                        let _ = ui.hide();
+                        drop(ui);
+                        done(if width == Some(8) {
+                            Ok(())
+                        } else {
+                            Err(format!("picture width: {width:?}"))
+                        });
+                    });
+                });
+            });
+        });
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn group_message_updates_chat_list_without_navigation_idle_and_active() {
         let _turn = BRIDGE_TEST.lock().unwrap_or_else(|held| held.into_inner());
