@@ -1,5 +1,16 @@
-// Only Windows has a working set to trim.
-pub fn trim_working_set() {}
+unsafe extern "C" {
+    // From libSystem: hands free heap pages back to the system.
+    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+}
+
+// macOS has no working set to trim; the nearest thing is returning the
+// allocator's free pages, which is what the idle caches leave behind.
+pub fn trim_working_set() {
+    // SAFETY: a null zone means every zone, and a goal of 0 means all it can.
+    unsafe {
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
 
 pub fn focus_window() {
     let script = format!(

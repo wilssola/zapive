@@ -493,6 +493,20 @@ fn main() {
         );
     }
 
+    // macOS: the red button and Cmd+W leave the app running, as Mac apps do.
+    // The window goes to the Dock, where a click brings it back; Cmd+Q still
+    // quits. Closing sends no resize, so say the window is idle here.
+    if cfg!(target_os = "macos") {
+        let handle = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = handle.upgrade() {
+                ui.window().set_minimized(true);
+            }
+            bridge::ui_apply(|b| b.set_window_idle(true));
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+    }
+
     // run() spins the loop only until the last window is hidden, so parking
     // the window in the tray would end it. Slint counts its own tray icons
     // as keeping the loop alive, but not the tray-icon crate's, so the
