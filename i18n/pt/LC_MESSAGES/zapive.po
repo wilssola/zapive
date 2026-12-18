@@ -2579,3 +2579,12 @@ msgstr "Selecionado: {}"
 
 msgid "chat.picker.emoji"
 msgstr "Emoji"
+
+msgid "alert.disk_title"
+msgstr "Disco quase cheio"
+
+msgid "alert.disk_body"
+msgstr "Só restam {0} MB onde o Zapive guarda os dados. Com o disco cheio, o Zapive fica lento ou trava e pode perder mensagens. Libere espaço."
+
+msgid "alert.disk_check"
+msgstr "Verificar de novo"

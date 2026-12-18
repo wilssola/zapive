@@ -171,6 +171,10 @@ pub struct Bridge {
     anim_timer: slint::Timer,
     // Stamps "last active" while the app runs.
     activity_timer: slint::Timer,
+    // The data volume is nearly full, and whether the alert on screen is
+    // about that.
+    disk_low: bool,
+    disk_alert: bool,
     stick_requeued: bool,
     media_key: crate::vault::KeyHandle,
     // Voice-note playback and recording.

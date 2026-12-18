@@ -25,6 +25,7 @@ mod call;
 mod camera;
 #[cfg(feature = "demo")]
 mod demo;
+mod diskspace;
 mod emoji;
 mod fonts;
 mod gfx;

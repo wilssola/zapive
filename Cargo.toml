@@ -149,6 +149,7 @@ windows = { version = "0.58", features = [
     "Wdk",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_Security_Cryptography",
     "Win32_System_SystemInformation",
     "Win32_System_WinRT",
