@@ -227,12 +227,22 @@ fn main() {
         #[cfg(windows)]
         let watch = std::rc::Rc::new(std::cell::RefCell::new(surface::SurfaceWatch::default()));
         #[cfg(windows)]
-        let (polled_watch, polled_ui) = (watch.clone(), ui.as_weak());
+        let polled_watch = watch.clone();
+        let polled_ui = ui.as_weak();
+        let mut away = false;
         idle_trim.start(slint::TimerMode::Repeated, IDLE_TRIM_POLL, move || {
-            // Display changes that reach the window as no event at all.
-            #[cfg(windows)]
             if let Some(ui) = polled_ui.upgrade() {
+                // Display changes that reach the window as no event at all.
+                #[cfg(windows)]
                 surface::check(ui.window(), &polled_watch);
+                // Only Windows reports a minimized window as a zero size:
+                // elsewhere it is asked for, so the app can stop animating
+                // and give its caches back.
+                let gone = ui.window().is_minimized() || !ui.window().is_visible();
+                if gone != away {
+                    away = gone;
+                    bridge::ui_apply(move |b| b.set_window_idle(gone));
+                }
             }
             let input = seen_input.get();
             if trim_due(
@@ -319,6 +329,11 @@ fn main() {
             if let WindowEvent::Resized(size) = event {
                 // A minimized window reports a zero size.
                 let idle = size.width == 0 || size.height == 0;
+                bridge::ui_apply(move |b| b.set_window_idle(idle));
+            }
+            // Hidden or covered (Cmd+H on macOS, some Wayland compositors).
+            if let WindowEvent::Occluded(hidden) = event {
+                let idle = *hidden;
                 bridge::ui_apply(move |b| b.set_window_idle(idle));
             }
             if let WindowEvent::Focused(focused) = event
