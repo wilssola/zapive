@@ -10709,7 +10709,7 @@ dependencies = [
 
 [[package]]
 name = "zapive"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "ab_glyph",
  "aes-gcm",
