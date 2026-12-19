@@ -79,6 +79,7 @@ export component PickerLayer inherits ModalLayer {
                 // The first row is a heading.
                 current-row: 1;
                 accessible-label: @tr("chat.picker.emoji");
+                VerticalLayout {
                 for row[r] in root.emoji-rows: Rectangle {
                     height: row.label != "" ? 28px : 44px;
                     if row.label != "": Text {
@@ -137,6 +138,7 @@ export component PickerLayer inherits ModalLayer {
                         }
                     }
                 }
+                }
             }
             if root.picker-tab == "gif": VerticalLayout {
                 spacing: 6px;
@@ -160,7 +162,8 @@ export component PickerLayer inherits ModalLayer {
                 }
                 gif-list := RovingList {
                 rows: root.gif-rows.length;
-                for row[r] in root.gif-rows: Rectangle {
+                VerticalLayout {
+for row[r] in root.gif-rows: Rectangle {
                     height: 92px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -206,6 +209,7 @@ export component PickerLayer inherits ModalLayer {
                         }
                     }
                 }
+}
                 }
             }
             if root.picker-tab == "fav" && root.fav-hint != "": Text {
@@ -216,7 +220,8 @@ export component PickerLayer inherits ModalLayer {
             }
             if root.picker-tab == "fav": fav-list := RovingList {
                 rows: root.fav-rows.length;
-                for row[r] in root.fav-rows: Rectangle {
+                VerticalLayout {
+for row[r] in root.fav-rows: Rectangle {
                     height: 92px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -263,10 +268,12 @@ export component PickerLayer inherits ModalLayer {
                         }
                     }
                 }
+}
             }
             if root.picker-tab == "sticker": sticker-list := RovingList {
                 rows: root.sticker-rows.length;
-                for row[r] in root.sticker-rows: Rectangle {
+                VerticalLayout {
+for row[r] in root.sticker-rows: Rectangle {
                     height: 92px;
                     HorizontalLayout {
                         spacing: 6px;
@@ -313,6 +320,7 @@ export component PickerLayer inherits ModalLayer {
                         }
                     }
                 }
+}
             }
         }
     }
