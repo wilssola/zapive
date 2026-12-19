@@ -175,6 +175,8 @@ pub fn install(ui: &AppWindow, wa: WaService) {
         anim_bytes: 0,
         anim_timer: slint::Timer::default(),
         activity_timer: slint::Timer::default(),
+        disk_low: false,
+        disk_alert: false,
         avatar_order: std::collections::VecDeque::new(),
         chat_window: (0, 20),
         window_idle: false,
@@ -333,12 +335,25 @@ pub(super) fn wire_callbacks(ui: &AppWindow) {
     });
     ui.on_alert_retry(|| {
         defer(|b| {
+            if b.disk_alert {
+                // "Check again": the alert stays while the space is short.
+                b.disk_alert = false;
+                b.disk_low = false;
+                b.ui.set_alert_open(false);
+                b.check_disk();
+                return;
+            }
             b.ui.set_alert_open(false);
             b.ui.set_status_text(t("status.connecting").into());
             b.wa.send(Cmd::Resume);
         });
     });
-    ui.on_alert_dismiss(|| defer(|b| b.ui.set_alert_open(false)));
+    ui.on_alert_dismiss(|| {
+        defer(|b| {
+            b.disk_alert = false;
+            b.ui.set_alert_open(false);
+        })
+    });
     ui.on_logout(|| {
         defer(|b| {
             b.ui.set_settings_open(false);

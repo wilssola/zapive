@@ -87,11 +87,45 @@ impl Bridge {
     // how long it was away (a crash loses at most a minute).
     pub(super) fn start_activity_tracking(&mut self) {
         self.stamp_activity();
+        self.check_disk();
         self.activity_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_secs(ACTIVITY_TICK_SECS),
-            || apply_now(|b| b.stamp_activity()),
+            || {
+                apply_now(|b| {
+                    b.stamp_activity();
+                    b.check_disk();
+                })
+            },
         );
+    }
+
+    // Warns once, in a modal, when the disk under the app's data runs low.
+    // Dismissing it keeps it quiet until the space has recovered and gone
+    // again.
+    pub(super) fn check_disk(&mut self) {
+        let Some(free) = crate::diskspace::free_bytes(&crate::paths::data_dir()) else {
+            return;
+        };
+        let low = crate::diskspace::is_low(free, self.disk_low);
+        if low && !self.disk_low {
+            // Another alert is already asking for attention: try again later.
+            if self.ui.get_alert_open() {
+                return;
+            }
+            let megabytes = (free / (1024 * 1024)).to_string();
+            self.ui.set_alert_title(t("alert.disk_title").into());
+            self.ui
+                .set_alert_text(ta("alert.disk_body", &[&megabytes]).into());
+            self.ui.set_alert_action(t("alert.disk_check").into());
+            self.ui.set_alert_open(true);
+            self.disk_alert = true;
+            log::warn!("[disk] only {megabytes} MB free where the app keeps its data");
+        } else if !low && self.disk_alert {
+            self.ui.set_alert_open(false);
+            self.disk_alert = false;
+        }
+        self.disk_low = low;
     }
 
     fn stamp_activity(&mut self) {
