@@ -2160,28 +2160,22 @@ mod tests {
     fn history_preserves_unicode_body_and_reactions() {
         let sequence = "👩🏽‍🤝‍👨🏻";
         let web = pb!(wa::WebMessageInfo {
-            key: Some(
-                pb!(wa::MessageKey {
-                    id: Some("unicode".into()),
-                    remote_jid: Some("123@s.whatsapp.net".into())
-                })
-                .into()
-            ),
-            message: Some(
-                pb!(wa::Message {
-                    conversation: Some(sequence.into())
-                })
-                .into()
-            ),
+            key: pb!(wa::MessageKey {
+                id: Some("unicode".into()),
+                remote_jid: Some("123@s.whatsapp.net".into())
+            })
+            .into(),
+            message: pb!(wa::Message {
+                conversation: Some(sequence.into())
+            })
+            .into(),
             message_timestamp: Some(1),
             reactions: vec![pb!(wa::Reaction {
-                key: Some(
-                    pb!(wa::MessageKey {
-                        id: Some("reaction".into()),
-                        remote_jid: Some("456@s.whatsapp.net".into())
-                    })
-                    .into()
-                ),
+                key: pb!(wa::MessageKey {
+                    id: Some("reaction".into()),
+                    remote_jid: Some("456@s.whatsapp.net".into())
+                })
+                .into(),
                 text: Some(sequence.into()),
             })],
             ..Default::default()
