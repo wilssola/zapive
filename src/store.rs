@@ -660,9 +660,7 @@ pub fn format_day(timestamp: i64) -> String {
     d.format("%d/%m/%Y").to_string()
 }
 
-// Slint's text renderer shows tofu for emoji followed by a variation
-// selector (e.g. "❤️" = U+2764 U+FE0F); stripping the selector keeps the
-// colored glyph.
+// Legacy normalization for names and other fields that historically strip variation selectors.
 pub fn clean_text(s: &str) -> String {
     s.chars()
         .filter(|c| !('\u{FE00}'..='\u{FE0F}').contains(c))
@@ -2177,7 +2175,7 @@ impl Store {
         } else {
             target
                 .reactions
-                .insert(reactor.to_string(), clean_text(emoji));
+                .insert(reactor.to_string(), emoji.to_string());
         }
         self.dirty_jids.insert(jid.to_string());
         true
@@ -2457,7 +2455,7 @@ pub fn reaction_groups(reactions: &HashMap<String, String>) -> Vec<(String, Vec<
     let mut keys: Vec<&String> = reactions.keys().collect();
     keys.sort();
     for reactor in keys {
-        let emoji = clean_text(&reactions[reactor]);
+        let emoji = reactions[reactor].clone();
         if emoji.is_empty() {
             continue;
         }
@@ -2512,11 +2510,11 @@ pub fn quoted_summary(quoted: &wa::Message) -> String {
             .as_option()
             .and_then(|e| e.text.as_deref())
     }) {
-        return clean_text(text).chars().take(120).collect();
+        return text.chars().take(120).collect();
     }
     if let Some(img) = inner.image_message.as_option() {
         return match img.caption.as_deref() {
-            Some(c) if !c.is_empty() => format!("{} {}", t("preview.photo"), clean_text(c)),
+            Some(c) if !c.is_empty() => format!("{} {}", t("preview.photo"), c),
             _ => t("preview.photo"),
         };
     }
@@ -2528,7 +2526,7 @@ pub fn quoted_summary(quoted: &wa::Message) -> String {
     }
     if let Some(v) = inner.video_message.as_option() {
         return match v.caption.as_deref() {
-            Some(c) if !c.is_empty() => format!("{} {}", t("preview.video"), clean_text(c)),
+            Some(c) if !c.is_empty() => format!("{} {}", t("preview.video"), c),
             _ => t("preview.video"),
         };
     }
@@ -2632,6 +2630,37 @@ mod tests {
         assert_eq!(raw.conversation.as_deref(), Some("hi"));
         let written = serde_json::to_value(&message).unwrap();
         assert_eq!(written["raw"], "CgJoaQ==");
+    }
+
+    #[test]
+    fn stored_unicode_text_and_reactions_round_trip() {
+        let saved = r#"{"id":"1","jid":"a@g.us","kind":"text","text":"❤︎ ❤️ 1️⃣ 🇧🇷 👍🏽 👩🏽‍🤝‍👨🏻","from_me":false,"sender":"Ana","timestamp":1,"reactions":{"reactor":"👩🏽‍🤝‍👨🏻"}}"#;
+        let message: StoredMessage = serde_json::from_str(saved).unwrap();
+        let round_trip: StoredMessage =
+            serde_json::from_str(&serde_json::to_string(&message).unwrap()).unwrap();
+        assert_eq!(round_trip.text, "❤︎ ❤️ 1️⃣ 🇧🇷 👍🏽 👩🏽‍🤝‍👨🏻");
+        assert_eq!(round_trip.reactions["reactor"], "👩🏽‍🤝‍👨🏻");
+    }
+
+    #[test]
+    fn reactions_preserve_unicode_and_group_variants_exactly() {
+        let mut store = Store::default();
+        store.add_message(history_message("chat", 1));
+        let sequences = ["❤", "❤︎", "❤️", "1️⃣", "🇧🇷", "👍🏽", "👩🏽‍🤝‍👨🏻"];
+        for (index, sequence) in sequences.iter().enumerate() {
+            let reactor = format!("reactor-{index}");
+            assert!(store.apply_reaction("chat", "00001", &reactor, sequence));
+            assert_eq!(store.messages["chat"][0].reactions[&reactor], *sequence);
+        }
+        let groups = reaction_groups(&store.messages["chat"][0].reactions);
+        assert!(groups.iter().any(|(emoji, _)| emoji == "❤︎"));
+        assert!(groups.iter().any(|(emoji, _)| emoji == "❤️"));
+        assert!(store.apply_reaction("chat", "00001", "reactor-0", ""));
+        assert!(
+            !store.messages["chat"][0]
+                .reactions
+                .contains_key("reactor-0")
+        );
     }
 
     fn history_message(jid: &str, n: i64) -> StoredMessage {

@@ -52,10 +52,7 @@ impl Bridge {
                 String::new()
             };
             if let Some(meta) = self.store.chats.get_mut(&chat_jid) {
-                meta.preview = format!(
-                    "{who}{}",
-                    ta("preview.reacted", &[&clean_text(emoji), &snippet])
-                );
+                meta.preview = format!("{who}{}", ta("preview.reacted", &[emoji, &snippet]));
                 meta.timestamp = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs() as i64)
@@ -170,11 +167,7 @@ impl Bridge {
         };
         // Reacting again with the same emoji removes it, like WhatsApp.
         let mine = m.reactions.get("me").cloned().unwrap_or_default();
-        let next = if clean_text(&mine) == clean_text(emoji) {
-            ""
-        } else {
-            emoji
-        };
+        let next = if mine == emoji { "" } else { emoji };
         self.wa.send(Cmd::React {
             jid: m.jid.clone(),
             id: id.to_string(),
@@ -235,7 +228,7 @@ impl Bridge {
                     own: who == "me",
                     jid: who.clone().into(),
                     name: name.clone().into(),
-                    emoji: clean_text(emoji).into(),
+                    emoji: emoji.clone().into(),
                     hasAvatar: avatar.is_some(),
                     avatar: avatar.unwrap_or_else(empty_image),
                     initial: initial_of(&name).into(),

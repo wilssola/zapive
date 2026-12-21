@@ -602,6 +602,7 @@ dependencies = [
  "cfg_aliases",
  "i-slint-common",
  "i-slint-core",
+ "i-slint-renderer-software",
  "vtable",
 ]
 
@@ -713,7 +714,6 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-software"
 version = "1.19.0"
-source = "git+https://github.com/slint-ui/slint?rev=e492aa764c83c5b5c2cd9b6f04c840d6039339c0#e492aa764c83c5b5c2cd9b6f04c840d6039339c0"
 dependencies = [
  "bytemuck",
  "clru",
@@ -2529,6 +2529,7 @@ name = "zapive-a11y-tests"
 version = "0.0.0"
 dependencies = [
  "i-slint-backend-testing",
+ "log",
  "slint",
 ]
 

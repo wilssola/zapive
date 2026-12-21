@@ -1,5 +1,58 @@
 #[cfg(test)]
+struct EmojiVariants {
+    values: slint::ModelRc<slint::SharedString>,
+}
+
+#[cfg(test)]
+impl Default for EmojiVariants {
+    fn default() -> Self {
+        Self { values: Default::default() }
+    }
+}
+
+#[cfg(test)]
+impl Clone for EmojiVariants {
+    fn clone(&self) -> Self {
+        Self { values: self.values.clone() }
+    }
+}
+
+#[cfg(test)]
+struct EmojiRow {
+    label: slint::SharedString,
+    cells: slint::ModelRc<slint::SharedString>,
+    variants: slint::ModelRc<EmojiVariants>,
+}
+
+#[cfg(test)]
+impl Default for EmojiRow {
+    fn default() -> Self {
+        Self { label: Default::default(), cells: Default::default(), variants: Default::default() }
+    }
+}
+
+#[cfg(test)]
+impl Clone for EmojiRow {
+    fn clone(&self) -> Self {
+        Self { label: self.label.clone(), cells: self.cells.clone(), variants: self.variants.clone() }
+    }
+}
+
+#[cfg(test)]
+mod i18n {
+    pub fn t(id: &str) -> String { format!("translated:{id}") }
+}
+
+#[cfg(test)]
+#[path = "../../../src/emoji.rs"]
+mod emoji;
+
+#[cfg(test)]
 mod tests {
+    mod fonts {
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/fonts.rs"));
+    }
+
     use slint::{ComponentHandle, platform::Key, platform::WindowEvent};
     use std::time::Duration;
 
@@ -122,6 +175,46 @@ mod tests {
         }
     }
 
+    slint::slint! {
+        import { EmojiText } from "../../../ui/components/emoji.slint";
+        export component EmojiHarness inherits Window {
+            width: 128px;
+            height: 128px;
+            background: white;
+            EmojiText {
+                width: parent.width;
+                height: parent.height;
+                text: "😀";
+                font-size: 96px;
+                color: black;
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_emoji_renders_in_color() {
+        slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+            i_slint_backend_testing::TestingBackendOptions {
+                mock_time: true,
+                threading: false,
+                renderer_name: Some("software".into()),
+                ..Default::default()
+            },
+        )))
+        .unwrap();
+        fonts::install_emoji();
+        let ui = EmojiHarness::new().unwrap();
+        ui.show().unwrap();
+        let snapshot = ui.window().take_snapshot().unwrap();
+        assert!(
+            snapshot
+                .as_slice()
+                .iter()
+                .any(|pixel| pixel.r > 150 && pixel.g > 80 && pixel.b < 100),
+            "expected colored emoji pixels in software-rendered snapshot"
+        );
+    }
+
     #[test]
     fn arrows_walk_a_grid_past_what_is_on_screen() {
         i_slint_backend_testing::init_no_event_loop();
@@ -156,10 +249,10 @@ mod tests {
                 picker-tab: "emoji";
                 conv-h: 700px;
                 emoji-rows: [
-                    { label: "First", cells: [] },
-                    { label: "", cells: ["a", "b", "c"] },
-                    { label: "Second", cells: [] },
-                    { label: "", cells: ["d"] },
+                    { label: "First", cells: [], variants: [] },
+                    { label: "", cells: ["a", "b", "c"], variants: [{ values: ["d1", "d2", "d3", "d4", "d5", "d6"] }, { values: [] }, { values: [] }] },
+                    { label: "Second", cells: [], variants: [] },
+                    { label: "", cells: ["d"], variants: [{ values: [] }] },
                 ];
                 emoji-pick(e) => { root.picked = e; }
             }
@@ -192,6 +285,86 @@ mod tests {
             settle();
             assert_eq!(ui.get_picked(), expected);
         }
+    }
+
+    #[test]
+    fn keyboard_opens_and_selects_emoji_variant() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Picker::new().unwrap();
+        ui.show().unwrap();
+        settle();
+        for _ in 0..6 {
+            key(&ui, Key::Tab);
+            settle();
+        }
+        key(&ui, Key::Return);
+        settle();
+        assert_eq!(ui.get_picked(), "");
+        key(&ui, Key::Tab);
+        settle();
+        key(&ui, Key::Return);
+        settle();
+        assert_eq!(ui.get_picked(), "d1");
+    }
+
+    #[test]
+    fn escape_closes_emoji_variant_overlay() {
+        use slint::{LogicalPosition, platform::PointerEventButton};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Picker::new().unwrap();
+        ui.show().unwrap();
+        settle();
+        for _ in 0..6 {
+            key(&ui, Key::Tab);
+            settle();
+        }
+        key(&ui, Key::Return);
+        settle();
+        key(&ui, Key::Escape);
+        settle();
+        let position = LogicalPosition::new(40.0, 470.0);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+        settle();
+        assert_eq!(ui.get_picked(), "a");
+    }
+
+    #[test]
+    fn clicking_tone_marker_selects_first_variant() {
+        use slint::{LogicalPosition, platform::PointerEventButton};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = Picker::new().unwrap();
+        ui.show().unwrap();
+        settle();
+
+        let click = |x, y| {
+            let position = LogicalPosition::new(x, y);
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+            ui.window().dispatch_event(WindowEvent::PointerPressed {
+                position,
+                button: PointerEventButton::Left,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            settle();
+        };
+
+        // First cell's bottom-right marker, then first tone in the overlay.
+        click(57.0, 481.0);
+        assert_eq!(ui.get_picked(), "");
+        click(43.0, 439.0);
+        assert_eq!(ui.get_picked(), "d1");
     }
 
     fn settle() {

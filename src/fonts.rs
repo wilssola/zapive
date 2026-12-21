@@ -2,33 +2,27 @@ use slint::fontique_011::fontique::{self, GenericFamily};
 
 static NOTO_EMOJI: &[u8] = include_bytes!("../ui/fonts/noto_color/NotoColorEmoji.ttf");
 
-// Color emoji everywhere text is drawn. The bundled Noto Color Emoji goes
-// right after the primary UI font in the sans-serif and system-ui stacks,
-// ahead of the monochrome symbol fonts fontconfig sorts in after it; the
-// primary keeps letters, digits and the line height (Slint measures that
-// on the first font). It is also the emoji family parley falls back to.
+// Color emoji everywhere text is drawn. The bundled emoji is registered under
+// a private family and goes right after the primary UI font in the sans-serif
+// and system-ui stacks, ahead of monochrome symbol fonts; the primary keeps
+// letters, digits and line height. It is also parley’s emoji fallback.
 // Must run before the first window is created.
 pub fn install_emoji() {
     let mut collection = slint::fontique_011::shared_collection();
-    // The plain software renderer reads colour bitmaps and layered outlines,
-    // not the paint graphs of the bundled font: use the system's emoji there.
-    let system = crate::raster::plain_software()
-        .then(|| {
-            SYSTEM_EMOJI
-                .iter()
-                .find_map(|name| collection.family_id(name))
-        })
-        .flatten();
-    let emoji = match system {
-        Some(family) => family,
-        None => {
-            let blob = fontique::Blob::new(std::sync::Arc::new(NOTO_EMOJI));
-            let Some((family, _)) = collection.register_fonts(blob, None).into_iter().next() else {
-                log::warn!("[fonts] the bundled emoji font did not register");
-                return;
-            };
-            family
-        }
+    let blob = fontique::Blob::new(std::sync::Arc::new(NOTO_EMOJI));
+    let Some((emoji, _)) = collection
+        .register_fonts(
+            blob,
+            Some(fontique::FontInfoOverride {
+                family_name: Some("Zapive Bundled Emoji"),
+                ..Default::default()
+            }),
+        )
+        .into_iter()
+        .next()
+    else {
+        log::warn!("[fonts] the bundled emoji font did not register");
+        return;
     };
     for generic in [GenericFamily::SansSerif, GenericFamily::SystemUi] {
         let mut stack: Vec<_> = collection.generic_families(generic).collect();
@@ -50,8 +44,6 @@ pub fn install_emoji() {
         collection.set_generic_families(generic, stack.into_iter());
     }
 }
-
-const SYSTEM_EMOJI: &[&str] = &["Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"];
 
 // Whichever of these the system has; the rest are skipped.
 const FALLBACKS: &[&str] = &[

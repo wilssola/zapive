@@ -1,5 +1,5 @@
 import { LineEdit, ListView, VerticalBox } from "std-widgets.slint";
-import { RovingList, RovingItem } from "a11y.slint";
+import { KeyFocus, RovingList, RovingItem } from "a11y.slint";
 import { Privacy } from "privacy-veil.slint";
 import { EmojiText } from "emoji.slint";
 import { FilterChip } from "filter-chip.slint";
@@ -13,6 +13,16 @@ import { EmojiRow, LabelItem, SearchHit, StickerCell } from "types.slint";
 export component PickerLayer inherits ModalLayer {
     in-out property <bool> picker-open;
     in-out property <string> picker-tab;
+    private property <int> selected-variant-row: -1;
+    private property <int> selected-variant-column: -1;
+    public function close-variants() {
+        root.selected-variant-row = -1;
+        root.selected-variant-column = -1;
+    }
+    changed picker-open => { if (!root.picker-open) { root.close-variants(); } }
+    changed open => { if (!root.open) { root.close-variants(); } }
+    changed picker-tab => { root.close-variants(); }
+    changed emoji-rows => { root.close-variants(); }
     in property <[EmojiRow]> emoji-rows;
     in property <[[StickerCell]]> sticker-rows;
     in property <[[StickerCell]]> gif-rows;
@@ -48,6 +58,7 @@ export component PickerLayer inherits ModalLayer {
         TouchArea { }
 
         VerticalLayout {
+            visible: root.selected-variant-row < 0 || root.selected-variant-column < 0;
             padding: 10px;
             spacing: 8px;
             HorizontalLayout {
@@ -94,7 +105,10 @@ export component PickerLayer inherits ModalLayer {
                     if row.label == "": HorizontalLayout {
                         spacing: 2px;
                         alignment: start;
-                        for e[c] in row.cells: em-touch := TouchArea {
+                        for e[c] in row.cells: Rectangle {
+                            width: 42px;
+                            height: 42px;
+                            em-touch := TouchArea {
                             width: 42px;
                             height: 42px;
                             mouse-cursor: pointer;
@@ -123,9 +137,8 @@ export component PickerLayer inherits ModalLayer {
                                 pending: emoji-list.pending;
                                 pass: emoji-list.pass;
                                 label: e;
-                                go(to-row, to-column) => { 
+                                go(to-row, to-column) => {
                                         if (to-row >= 0 && to-row < root.emoji-rows.length && to-column >= 0) {
-                                            // Step over a heading, in the direction being travelled.
                                             let target = root.emoji-rows[to-row].cells.length > 0 ? to-row : to-row + (to-row > r ? 1 : -1);
                                             if (target >= 0 && target < root.emoji-rows.length && root.emoji-rows[target].cells.length > 0) {
                                                 if (to-row != r) { emoji-list.go(target, min(to-column, root.emoji-rows[target].cells.length - 1)); }
@@ -134,6 +147,28 @@ export component PickerLayer inherits ModalLayer {
                                         } }
                                 arrived => { emoji-list.arrived(r, c, self.absolute-position.y - emoji-list.absolute-position.y, 44px); }
                                 activate => { root.emoji-pick(e); }
+                            }
+                            }
+                            if c < row.variants.length && row.variants[c].values.length > 0: marker := TouchArea {
+                                x: parent.width - self.width;
+                                y: parent.height - self.height;
+                                width: 14px;
+                                height: 14px;
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: @tr("chat.picker.tones") + " " + e;
+                                accessible-action-default => { root.selected-variant-row = r; root.selected-variant-column = c; }
+                                forward-focus: marker-focus;
+                                clicked => { root.selected-variant-row = r; root.selected-variant-column = c; }
+                                marker-focus := KeyFocus {
+                                    activate => { root.selected-variant-row = r; root.selected-variant-column = c; }
+                                }
+                                Text {
+                                    text: "▾";
+                                    color: Theme.text-dim;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -321,6 +356,84 @@ for row[r] in root.sticker-rows: Rectangle {
                     }
                 }
 }
+            }
+        }
+        if root.selected-variant-row >= 0 && root.selected-variant-column >= 0: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 16px;
+            background: Theme.panel;
+            TouchArea { }
+            variant-focus := FocusScope {
+                width: parent.width;
+                height: parent.height;
+                init => { back-chip.focus(); }
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.close-variants();
+                        return accept;
+                    }
+                    reject
+                }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.close-variants();
+                        return accept;
+                    }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    alignment: start;
+                    back-chip := FilterChip {
+                        label: @tr("accessibility.back");
+                        clicked => { root.close-variants(); }
+                    }
+                    for r in 5: HorizontalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        for c in 5: Rectangle {
+                            width: 42px;
+                            height: 42px;
+                            if r * 5 + c < root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values.length: variant-touch := TouchArea {
+                                width: 42px;
+                                height: 42px;
+                                mouse-cursor: pointer;
+                                accessible-role: button;
+                                accessible-label: root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values[r * 5 + c];
+                                accessible-action-default => {
+                                    let value = root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values[r * 5 + c];
+                                    root.close-variants();
+                                    root.emoji-pick(value);
+                                }
+                                forward-focus: variant-key;
+                                clicked => {
+                                    let value = root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values[r * 5 + c];
+                                    root.close-variants();
+                                    root.emoji-pick(value);
+                                }
+                                variant-key := KeyFocus {
+                                    activate => {
+                                        let value = root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values[r * 5 + c];
+                                        root.close-variants();
+                                        root.emoji-pick(value);
+                                    }
+                                }
+                                Rectangle {
+                                    border-radius: 6px;
+                                    background: variant-touch.has-hover ? Theme.hover : transparent;
+                                    EmojiText {
+                                        text: root.emoji-rows[root.selected-variant-row].variants[root.selected-variant-column].values[r * 5 + c];
+                                        font-size: 24px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

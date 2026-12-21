@@ -2578,6 +2578,9 @@ msgstr "Selected: {}"
 msgid "chat.picker.emoji"
 msgstr "Emoji"
 
+msgid "chat.picker.tones"
+msgstr "Skin tones"
+
 msgid "alert.disk_title"
 msgstr "Disk almost full"
 

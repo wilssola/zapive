@@ -326,7 +326,12 @@ export struct MessageItem {
 
 // One emoji picker row: either a translated section header (label) or a row
 // of up to 8 emoji cells.
+export struct EmojiVariants {
+    values: [string],
+}
+
 export struct EmojiRow {
     label: string,
     cells: [string],
+    variants: [EmojiVariants],
 }

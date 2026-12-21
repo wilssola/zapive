@@ -242,6 +242,7 @@ export component AppWindow inherits Window {
     in-out property <string> sync-banner: "";
     in-out property <string> current-chat-name;
     in-out property <string> current-jid: "";
+    changed current-jid => { picker-layer.close-variants(); }
     in-out property <string> current-status: "";
     in-out property <image> current-avatar;
     in-out property <bool> current-avatar-has: false;
@@ -4157,14 +4158,14 @@ export component AppWindow inherits Window {
                                     plus-touch := TouchArea {
                                         accessible-role: button;
                                         accessible-label: @tr("accessibility.more_reactions");
-                                        accessible-action-default => { root.react-bar-id = ""; root.react-pick(msg.id); }
+                                        accessible-action-default => { root.react-bar-id = ""; picker-layer.close-variants(); root.react-pick(msg.id); }
                                         mouse-cursor: pointer;
                                         clicked => {
                                             root.react-bar-id = "";
-                                            root.react-pick(msg.id);
+                                            picker-layer.close-variants(); root.react-pick(msg.id);
                                         }
                                         plus-key := KeyFocus {
-                                            activate => { root.react-bar-id = ""; root.react-pick(msg.id); }
+                                            activate => { root.react-bar-id = ""; picker-layer.close-variants(); root.react-pick(msg.id); }
                                         }
                                         FocusRing {
                                             shown: plus-key.has-focus;

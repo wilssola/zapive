@@ -690,7 +690,6 @@ fn select_renderer() -> GraphicsStart {
         };
         selector.select().map_err(|error| error.to_string())
     });
-    // Neither of these draws the bundled colour emoji; both draw the system's.
     raster::set_plain_software(matches!(
         selected,
         Ok(Some("software" | "femtovg" | "femtovg-wgpu"))
