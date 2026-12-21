@@ -1277,7 +1277,7 @@ pub fn from_history(store: &mut Store, web: &wa::WebMessageInfo) -> Option<Store
             .and_then(|k| k.participant.as_deref().or(k.remote_jid.as_deref()))
             .map(normalize_jid)
             .unwrap_or_else(|| "?".to_string());
-        reactions.insert(reactor, clean_text(text));
+        reactions.insert(reactor, text.to_string());
     }
     let status = web.status.map(|s| s as u32).unwrap_or(0);
     let meta = LiveMeta {
@@ -1438,11 +1438,11 @@ pub fn normalize(
         return Some(stored);
     }
     if let Some(text) = &content.conversation {
-        stored.text = clean_text(text);
+        stored.text = text.to_string();
         return Some(stored);
     }
     if let Some(ext) = content.extended_text_message.as_option() {
-        stored.text = clean_text(ext.text.as_deref().unwrap_or(""));
+        stored.text = ext.text.as_deref().unwrap_or("").to_string();
         stored.mentions = ctx
             .map(|c| c.mentioned_jid.iter().map(|j| j.to_string()).collect())
             .unwrap_or_default();
@@ -1488,7 +1488,7 @@ pub fn normalize(
     }
     if let Some(v) = content.video_message.as_option() {
         stored.kind = MessageKind::Video;
-        stored.text = clean_text(v.caption.as_deref().unwrap_or(""));
+        stored.text = v.caption.as_deref().unwrap_or("").to_string();
         stored.media_w = v.width.unwrap_or(0);
         stored.media_h = v.height.unwrap_or(0);
         stored.mimetype = v.mimetype.clone().unwrap_or_else(|| "video/mp4".into());
@@ -1498,7 +1498,7 @@ pub fn normalize(
     }
     if let Some(img) = content.image_message.as_option() {
         stored.kind = MessageKind::Image;
-        stored.text = clean_text(img.caption.as_deref().unwrap_or(""));
+        stored.text = img.caption.as_deref().unwrap_or("").to_string();
         stored.media_w = img.width.unwrap_or(0);
         stored.media_h = img.height.unwrap_or(0);
         stored.mimetype = img.mimetype.clone().unwrap_or_else(|| "image/jpeg".into());
@@ -1546,23 +1546,23 @@ pub fn status_entry(store: &mut Store, inbound: &InboundMessage) -> Option<Store
     let (kind, text) = if displayable.is_none() {
         (MessageKind::Text, t("compat.view_once"))
     } else if let Some(text) = &content.conversation {
-        (MessageKind::Text, clean_text(text))
+        (MessageKind::Text, text.to_string())
     } else if let Some(ext) = content.extended_text_message.as_option() {
         (
             MessageKind::Text,
-            clean_text(ext.text.as_deref().unwrap_or("")),
+            ext.text.as_deref().unwrap_or("").to_string(),
         )
     } else if let Some(img) = content.image_message.as_option() {
         (
             MessageKind::Image,
-            clean_text(img.caption.as_deref().unwrap_or("")),
+            img.caption.as_deref().unwrap_or("").to_string(),
         )
     } else {
         let v = content.video_message.as_option()?;
         // Rendered from the embedded jpeg thumbnail.
         (
             MessageKind::Image,
-            clean_text(v.caption.as_deref().unwrap_or("")),
+            v.caption.as_deref().unwrap_or("").to_string(),
         )
     };
     Some(StoredMessage {
@@ -2001,6 +2001,42 @@ mod tests {
     }
 
     #[test]
+    fn live_mapping_preserves_unicode_text_and_captions() {
+        let sequences = ["❤", "❤︎", "❤️", "1️⃣", "🇧🇷", "👍🏽", "👩🏽‍🤝‍👨🏻"];
+        for sequence in sequences {
+            let conversation = map(pb!(wa::Message {
+                conversation: Some(sequence.into())
+            }))
+            .unwrap();
+            assert_eq!(conversation.text, sequence);
+            let extended = map(pb!(wa::Message {
+                extended_text_message: Some(pb!(wa::message::ExtendedTextMessage {
+                    text: Some(sequence.into())
+                }))
+                .into(),
+            }))
+            .unwrap();
+            assert_eq!(extended.text, sequence);
+            let image = map(pb!(wa::Message {
+                image_message: Some(pb!(wa::message::ImageMessage {
+                    caption: Some(sequence.into())
+                }))
+                .into(),
+            }))
+            .unwrap();
+            assert_eq!(image.text, sequence);
+            let video = map(pb!(wa::Message {
+                video_message: Some(pb!(wa::message::VideoMessage {
+                    caption: Some(sequence.into())
+                }))
+                .into(),
+            }))
+            .unwrap();
+            assert_eq!(video.text, sequence);
+        }
+    }
+
+    #[test]
     fn media_fields_and_defaults() {
         let image = map(pb!(wa::Message {
             image_message: Some(pb!(wa::message::ImageMessage {
@@ -2118,6 +2154,41 @@ mod tests {
         assert!(!m.starred);
         web.key = Some(wa::MessageKey::default()).into();
         assert!(from_history(&mut store, &web).is_none());
+    }
+
+    #[test]
+    fn history_preserves_unicode_body_and_reactions() {
+        let sequence = "👩🏽‍🤝‍👨🏻";
+        let web = pb!(wa::WebMessageInfo {
+            key: Some(
+                pb!(wa::MessageKey {
+                    id: Some("unicode".into()),
+                    remote_jid: Some("123@s.whatsapp.net".into())
+                })
+                .into()
+            ),
+            message: Some(
+                pb!(wa::Message {
+                    conversation: Some(sequence.into())
+                })
+                .into()
+            ),
+            message_timestamp: Some(1),
+            reactions: vec![pb!(wa::Reaction {
+                key: Some(
+                    pb!(wa::MessageKey {
+                        id: Some("reaction".into()),
+                        remote_jid: Some("456@s.whatsapp.net".into())
+                    })
+                    .into()
+                ),
+                text: Some(sequence.into()),
+            })],
+            ..Default::default()
+        });
+        let message = from_history(&mut Store::default(), &web).unwrap();
+        assert_eq!(message.text, sequence);
+        assert_eq!(message.reactions["456@s.whatsapp.net"], sequence);
     }
 
     #[test]
