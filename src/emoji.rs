@@ -2,12 +2,14 @@
 //!
 //! Data from Unicode `emoji-test.txt` (latest version), © 2026 Unicode,
 //! Inc. — https://www.unicode.org/terms_of_use.html. Filtered to
-//! fully-qualified default sequences; skin-tone variants are excluded.
+//! fully-qualified default sequences; positional variants are stored separately.
 
-use crate::EmojiRow;
+use crate::{EmojiRow, EmojiVariants};
 use slint::{ModelRc, SharedString, VecModel};
+use std::collections::HashMap;
 
 const DATA: &str = include_str!("../ui/emoji/emoji.txt");
+const VARIANTS: &str = include_str!("../ui/emoji/emoji-variants.tsv");
 const CELLS: usize = 8;
 
 /// Canonical Unicode group name → i18n key, in canonical order.
@@ -45,13 +47,37 @@ fn rows() -> Vec<(String, Vec<SharedString>)> {
     out
 }
 
-/// The picker model: one `EmojiRow` per header or chunk of `CELLS` cells.
+fn variant_lookup() -> HashMap<&'static str, Vec<SharedString>> {
+    VARIANTS
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let mut values = line.split('\t');
+            let base = values.next()?;
+            Some((base, values.map(SharedString::from).collect()))
+        })
+        .collect()
+}
+
+/// The picker model: each cell has a positionally aligned variant group.
 pub fn palette_rows() -> ModelRc<EmojiRow> {
+    let variants = variant_lookup();
     let rows: Vec<EmojiRow> = rows()
         .into_iter()
-        .map(|(label, cells)| EmojiRow {
-            label: label.into(),
-            cells: ModelRc::new(VecModel::from(cells)),
+        .map(|(label, cells)| {
+            let groups: Vec<EmojiVariants> = cells
+                .iter()
+                .map(|cell| EmojiVariants {
+                    values: ModelRc::new(VecModel::from(
+                        variants.get(cell.as_str()).cloned().unwrap_or_default(),
+                    )),
+                })
+                .collect();
+            EmojiRow {
+                label: label.into(),
+                cells: ModelRc::new(VecModel::from(cells)),
+                variants: ModelRc::new(VecModel::from(groups)),
+            }
         })
         .collect();
     ModelRc::new(VecModel::from(rows))
@@ -114,12 +140,9 @@ mod tests {
     }
 
     #[test]
-    fn total_cell_count_in_range() {
+    fn total_cell_count() {
         let total: usize = rows().iter().map(|(_, cells)| cells.len()).sum();
-        assert!(
-            (1500..2200).contains(&total),
-            "total emoji cells out of range: {total}"
-        );
+        assert_eq!(total, 1923);
     }
 
     #[test]
@@ -137,6 +160,97 @@ mod tests {
         for (_, cells) in rows() {
             assert!(cells.len() <= CELLS);
         }
+    }
+
+    #[test]
+    fn palette_variant_contract() {
+        use slint::Model;
+        use std::collections::{HashMap, HashSet};
+
+        let mut expected: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut variants = HashSet::new();
+        for line in VARIANTS
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let mut fields = line.split('\t');
+            let base = fields.next().unwrap();
+            assert!(!base.is_empty());
+            let values: Vec<&str> = fields.collect();
+            assert!(!values.is_empty(), "empty group for {base}");
+            for &value in &values {
+                assert!(!value.is_empty());
+                assert!(variants.insert(value), "duplicate variant {value}");
+            }
+            assert!(
+                expected.insert(base, values).is_none(),
+                "duplicate key {base}"
+            );
+        }
+        assert_eq!(variants.len(), 2040);
+
+        let model = palette_rows();
+        let mut bases = HashSet::new();
+        let mut headers = 0;
+        let mut short_rows = 0;
+        let mut seen_groups: HashMap<String, Vec<String>> = HashMap::new();
+
+        for row_index in 0..model.row_count() {
+            let row = model.row_data(row_index).unwrap();
+            let count = row.cells.row_count();
+            assert_eq!(row.variants.row_count(), count, "row {row_index}");
+            if count == 0 {
+                headers += 1;
+                assert!(!row.label.is_empty());
+                continue;
+            }
+            assert!(row.label.is_empty());
+            assert!(count <= CELLS);
+            if count < CELLS {
+                short_rows += 1;
+            }
+            for cell_index in 0..count {
+                let cell = row.cells.row_data(cell_index).unwrap().to_string();
+                assert!(bases.insert(cell.clone()), "duplicate base {cell}");
+                let group = row.variants.row_data(cell_index).unwrap();
+                let actual: Vec<String> = (0..group.values.row_count())
+                    .map(|i| group.values.row_data(i).unwrap().to_string())
+                    .collect();
+                let wanted = expected
+                    .get(cell.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                assert_eq!(
+                    actual.iter().map(String::as_str).collect::<Vec<_>>(),
+                    wanted,
+                    "variant group for {cell}"
+                );
+                seen_groups.insert(cell, actual);
+            }
+        }
+
+        assert_eq!(headers, 9);
+        assert!(short_rows > 0);
+        assert_eq!(bases.len(), 1923);
+        assert!(expected.keys().all(|base| bases.contains(*base)));
+        assert!(variants.iter().all(|variant| !bases.contains(*variant)));
+
+        let wave = &seen_groups["👋"];
+        assert_eq!(
+            wave.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"]
+        );
+        let handshake = &seen_groups["🤝"];
+        assert_eq!(handshake.len(), 25);
+        assert!(handshake.iter().any(|value| value == "🫱🏻‍🫲🏼"));
+        assert_eq!(
+            seen_groups["🖐️"]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["🖐🏻", "🖐🏼", "🖐🏽", "🖐🏾", "🖐🏿"]
+        );
+        assert!(seen_groups["😀"].is_empty());
     }
 
     #[test]

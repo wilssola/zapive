@@ -139,7 +139,16 @@ each feature. Anything not listed here is in
   ![Dropping files (demo)](screenshots/drop.png)
 - **GIFs:** search through Openverse in the picker. The chosen GIF is sent
   as a looping MP4, like the phone apps do.
-- **Emoji picker** with the full Unicode set and colour emoji.
+- **Emoji picker:** Unicode Emoji 18.0's 3,963 fully qualified sequences are
+  represented by 1,923 base entries and 2,040 skin-tone variants grouped under
+  their bases. Bundled colour emoji use Noto artwork, not WhatsApp artwork, so
+  appearance can differ across platforms and recipients. Message text and
+  captions preserve emoji sequences; legacy normalization still strips
+  variation selectors from names and other historically normalized fields, and
+  previously stripped selectors cannot be recovered automatically. Regenerate
+  the pinned catalogs with `python3 scripts/generate-emoji.py` and verify them
+  with `python3 scripts/generate-emoji.py --check`; both commands fetch the
+  pinned source unless `--input` is supplied.
 - **Outbox:** messages and attachments sent while offline wait in an
   encrypted outbox. They are sent when the connection returns and survive
   a restart.
